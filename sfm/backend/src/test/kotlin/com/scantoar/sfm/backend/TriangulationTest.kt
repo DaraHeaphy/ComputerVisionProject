@@ -56,7 +56,19 @@ class TriangulationTest {
     fun `rejects points with too small a triangulation angle`() {
         val p = Vec3(0.0, 0.0, 2.0)
         val views = listOf(view(0, camAt(0.0), p), view(1, camAt(0.02), p)) // about 0.6 degrees
-        assertTrue(PointFilter.maxTriangulationAngleDeg(p, views) < 2.0)
+        assertTrue(PointFilter.maxTriangulationAngleDeg(views) < 2.0)
+        assertNull(Triangulation.triangulateRobust(1, views, config))
+    }
+
+    @Test
+    fun `rejects the degenerate solution when cameras share a centre`() {
+        // Rotation-only capture: DLT returns the shared centre, which must not pass the angle check.
+        val p = Vec3(0.1, 0.0, 1.0)
+        val turned = { yaw: Double ->
+            PosedCamera(k, Rigid(com.scantoar.sfm.backend.math.Mat3.rotation(Vec3(0.0, 1.0, 0.0), yaw), Vec3(1e-8 * yaw, 0.0, 0.0)))
+        }
+        val views = listOf(0.0, 0.05, 0.1).mapIndexed { i, yaw -> view(i, turned(yaw), p) }
+        assertTrue(PointFilter.maxTriangulationAngleDeg(views) < 1e-3)
         assertNull(Triangulation.triangulateRobust(1, views, config))
     }
 

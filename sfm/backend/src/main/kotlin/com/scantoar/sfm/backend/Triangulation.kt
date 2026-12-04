@@ -65,9 +65,18 @@ object PointFilter {
         return hypot(px.u - view.pixel.u, px.v - view.pixel.v)
     }
 
-    /** Largest angle, in degrees, between viewing rays from the camera centres to [p]. */
-    fun maxTriangulationAngleDeg(p: Vec3, views: List<View>): Double {
-        val rays = views.map { (it.camera.centre - p).normalized() }
+    /**
+     * Largest angle, in degrees, between the observed viewing rays of a point, in world coordinates.
+     *
+     * Rays come from the pixels and camera rotations, not from the triangulated point: with (near-)coincident camera
+     * centres, DLT returns the shared centre itself, and rays drawn from the centres to that point
+     * would show a large, meaningless angle. Observed rays correctly give zero parallax there.
+     */
+    fun maxTriangulationAngleDeg(views: List<View>): Double {
+        val rays = views.map { v ->
+            val n = v.camera.intrinsics.normalise(v.pixel)
+            (v.camera.cameraFromWorld.r.transpose() * Vec3(n.u, n.v, 1.0)).normalized()
+        }
         var best = 0.0
         for (i in rays.indices) for (j in i + 1 until rays.size) {
             val cos = (rays[i] dot rays[j]).coerceIn(-1.0, 1.0)
@@ -83,6 +92,6 @@ object PointFilter {
             val err = reprojectionError(p, v) ?: return false
             if (err > config.maxReprojectionPx) return false
         }
-        return maxTriangulationAngleDeg(p, views) >= config.minTriangulationAngleDeg
+        return maxTriangulationAngleDeg(views) >= config.minTriangulationAngleDeg
     }
 }
