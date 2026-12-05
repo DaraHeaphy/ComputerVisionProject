@@ -29,7 +29,6 @@ android {
             "storage/src/main/kotlin",
             "../capture/src/main/kotlin",
             "../sfm/frontend/src/main/kotlin",
-            "../fusion/src/main/kotlin",
         )
     }
 }
@@ -43,6 +42,7 @@ kotlin {
 dependencies {
     implementation(project(":shared"))
     implementation(project(":sfm:backend"))
+    implementation(project(":fusion"))
     implementation("com.google.ar:core:1.48.0")
     implementation("org.opencv:opencv:4.12.0")
 }
