@@ -49,6 +49,19 @@ class SfmBackendTest {
     }
 
     @Test
+    fun `alternating refinement reduces trajectory error`() {
+        val scene = SyntheticScene.build(SyntheticConfig(pixelNoise = 1.0, outlierFraction = 0.02))
+        val without = SfmBackend(SfmConfig(refinementRounds = 0, maxAlignmentRmseMetres = 1.0)).reconstruct(scene.keyframes, scene.pairs)
+        val with = SfmBackend(SfmConfig(maxAlignmentRmseMetres = 1.0)).reconstruct(scene.keyframes, scene.pairs)
+        assertEquals(PoseSource.SFM, without.poseSource)
+        assertEquals(PoseSource.SFM, with.poseSource)
+        assertTrue(
+            with.alignmentRmseMetres!! < without.alignmentRmseMetres!!,
+            "refined ${with.alignmentRmseMetres} vs unrefined ${without.alignmentRmseMetres}",
+        )
+    }
+
+    @Test
     fun `falls back to ARCore poses when too few keyframes register`() {
         val scene = SyntheticScene.build()
         val r = SfmBackend(SfmConfig(minRegisteredFraction = 1.1)).reconstruct(scene.keyframes, scene.pairs)
@@ -89,6 +102,6 @@ class SfmBackendTest {
             assertTrue(f in 0f..1f)
             stages += s
         }
-        assertEquals(listOf(SfmBackend.STAGE_INIT, SfmBackend.STAGE_REGISTER, SfmBackend.STAGE_ALIGN), stages.toList())
+        assertEquals(listOf(SfmBackend.STAGE_INIT, SfmBackend.STAGE_REGISTER, SfmBackend.STAGE_REFINE, SfmBackend.STAGE_ALIGN), stages.toList())
     }
 }

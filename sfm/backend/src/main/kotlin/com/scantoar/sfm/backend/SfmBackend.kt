@@ -32,7 +32,7 @@ object FallbackPolicy {
     /** Returns the reason to fall back, or null to keep the SfM result. */
     fun reason(registered: Int, total: Int, alignmentRmse: Double?, config: SfmConfig): String? = when {
         registered.toDouble() / total < config.minRegisteredFraction ->
-            "only $registered of $total keyframes registered"
+            "$registered of $total keyframes registered, below the required %.0f%%".format(config.minRegisteredFraction * 100)
         alignmentRmse == null -> "SfM trajectory could not be aligned to ARCore"
         alignmentRmse > config.maxAlignmentRmseMetres ->
             "alignment RMSE %.3f m exceeds %.3f m".format(alignmentRmse, config.maxAlignmentRmseMetres)
@@ -69,11 +69,17 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
             val cameras = keyframes.indices.map { k -> poses[k]?.let { PosedCamera(keyframes[k].intrinsics, it) } }
             val points = sfm.points.values.map { p ->
                 MapPoint(p.trackId, sim.apply(p.position), p.views.map { View(it.keyframe, cameras[it.keyframe]!!, it.pixel) })
+            }.filter(::farEnoughFromCameras)
+            if (points.isNotEmpty()) {
+                return SparseReconstruction(keyframes, poses, points, PoseSource.SFM, registered, rmse, null)
             }
-            return SparseReconstruction(keyframes, poses, points, PoseSource.SFM, registered, rmse, null)
         }
-        return knownPoses(keyframes, tracks, reason, onProgress)
+        return knownPoses(keyframes, tracks, reason ?: "no SfM point passed the metric depth check", onProgress)
     }
+
+    /** Metric-frame guard: every observing camera must see the point at least [SfmConfig.minDepthMetres] away. */
+    private fun farEnoughFromCameras(p: MapPoint): Boolean =
+        p.views.all { it.camera.toCamera(p.position).z >= config.minDepthMetres }
 
     private fun runSfm(
         keyframes: List<Keyframe>, tracks: List<Track>, pairs: List<VerifiedPair>,
@@ -84,6 +90,7 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         if (!TwoViewInitializer(config).initialize(map, pairs)) return null
         onProgress(STAGE_INIT, 1f)
         IncrementalMapper(config).run(map) { onProgress(STAGE_REGISTER, it) }
+        if (config.refinementRounds > 0) AlternatingRefiner(config).run(map) { onProgress(STAGE_REFINE, it) }
         return map
     }
 
@@ -105,7 +112,7 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         val points = tracks.mapIndexedNotNull { i, track ->
             if (i % 64 == 0) onProgress(STAGE_FALLBACK, i.toFloat() / tracks.size)
             val views = track.observations.map { View(it.keyframe, cameras[it.keyframe], it.pixel) }
-            Triangulation.triangulateRobust(track.id, views, config)
+            Triangulation.triangulateRobust(track.id, views, config)?.takeIf(::farEnoughFromCameras)
         }
         if (points.isEmpty()) {
             throw ReconstructionException("No points could be triangulated ($reason; ARCore-pose fallback also failed)")
@@ -117,6 +124,7 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
     companion object {
         const val STAGE_INIT = "Initialising"
         const val STAGE_REGISTER = "Registering views"
+        const val STAGE_REFINE = "Refining poses and points"
         const val STAGE_ALIGN = "Aligning to AR world"
         const val STAGE_FALLBACK = "Triangulating with ARCore poses"
     }

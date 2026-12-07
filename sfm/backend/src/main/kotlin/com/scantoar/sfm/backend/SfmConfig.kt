@@ -21,6 +21,13 @@ data class SfmConfig(
     val minPnpInliers: Int = 20,
     /** Levenberg-Marquardt refinement of each new pose on its PnP inliers. */
     val refinePnp: Boolean = true,
+    /** Rounds of alternating pose refinement and re-triangulation after registration; 0 disables. */
+    val refinementRounds: Int = 3,
+    /**
+     * Points closer than this to any observing camera are rejected once in the metric frame.
+     * Guards against degenerate triangulations at a shared camera centre (rotation-only capture).
+     */
+    val minDepthMetres: Double = 0.05,
     /** Fall back to ARCore poses when fewer keyframes than this fraction register. */
     val minRegisteredFraction: Double = 0.6,
     /** Fall back to ARCore poses when SfM and ARCore camera centres disagree by more than this. */
