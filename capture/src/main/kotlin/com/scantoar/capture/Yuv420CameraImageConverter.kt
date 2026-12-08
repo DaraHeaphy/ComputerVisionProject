@@ -76,21 +76,37 @@ internal object Yuv420CameraImageConverter {
                 val redChromaByteIndex = redChromaRowStartByteIndex + chromaColumn * redChromaPixelStrideBytes
                 val cbSample = blueChromaBuffer.get(blueChromaByteIndex).toInt() and MAX_UNSIGNED_BYTE_VALUE
                 val crSample = redChromaBuffer.get(redChromaByteIndex).toInt() and MAX_UNSIGNED_BYTE_VALUE
-                val centeredCbSample = cbSample - NEUTRAL_CHROMA_SAMPLE_VALUE
-                val centeredCrSample = crSample - NEUTRAL_CHROMA_SAMPLE_VALUE
                 val packedLuminanceByteIndex = packedLuminanceRowStartByteIndex + imageColumn
                 val luminanceSample = packedLuminanceBytes[packedLuminanceByteIndex].toInt() and MAX_UNSIGNED_BYTE_VALUE
-                val redChannelValue = luminanceSample + RED_FROM_CR_COEFFICIENT * centeredCrSample
-                val greenChannelValue = luminanceSample - GREEN_FROM_CB_COEFFICIENT * centeredCbSample -
-                    GREEN_FROM_CR_COEFFICIENT * centeredCrSample
-                val blueChannelValue = luminanceSample + BLUE_FROM_CB_COEFFICIENT * centeredCbSample
 
-                val firstRgbChannelByteIndex = packedLuminanceByteIndex * RGB_CHANNELS_PER_PIXEL
-                packedRgb888Bytes[firstRgbChannelByteIndex] = roundAndClampToRgbChannelByte(redChannelValue)
-                packedRgb888Bytes[firstRgbChannelByteIndex + 1] = roundAndClampToRgbChannelByte(greenChannelValue)
-                packedRgb888Bytes[firstRgbChannelByteIndex + 2] = roundAndClampToRgbChannelByte(blueChannelValue)
+                writeRgb888PixelFromYuvSamples(
+                    luminanceSample,
+                    cbSample,
+                    crSample,
+                    packedRgb888Bytes,
+                    firstRgbChannelByteIndex = packedLuminanceByteIndex * RGB_CHANNELS_PER_PIXEL,
+                )
             }
         }
+    }
+
+    private fun writeRgb888PixelFromYuvSamples(
+        luminanceSample: Int,
+        cbSample: Int,
+        crSample: Int,
+        packedRgb888Bytes: ByteArray,
+        firstRgbChannelByteIndex: Int,
+    ) {
+        val centeredCbSample = cbSample - NEUTRAL_CHROMA_SAMPLE_VALUE
+        val centeredCrSample = crSample - NEUTRAL_CHROMA_SAMPLE_VALUE
+        val redChannelValue = luminanceSample + RED_FROM_CR_COEFFICIENT * centeredCrSample
+        val greenChannelValue = luminanceSample - GREEN_FROM_CB_COEFFICIENT * centeredCbSample -
+            GREEN_FROM_CR_COEFFICIENT * centeredCrSample
+        val blueChannelValue = luminanceSample + BLUE_FROM_CB_COEFFICIENT * centeredCbSample
+
+        packedRgb888Bytes[firstRgbChannelByteIndex] = roundAndClampToRgbChannelByte(redChannelValue)
+        packedRgb888Bytes[firstRgbChannelByteIndex + 1] = roundAndClampToRgbChannelByte(greenChannelValue)
+        packedRgb888Bytes[firstRgbChannelByteIndex + 2] = roundAndClampToRgbChannelByte(blueChannelValue)
     }
 
     private fun roundAndClampToRgbChannelByte(channelValue: Double): Byte =
