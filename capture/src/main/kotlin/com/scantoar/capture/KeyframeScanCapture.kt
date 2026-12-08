@@ -30,9 +30,20 @@ internal class KeyframeScanCapture {
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
     }
 
-    /** The first accepted frame establishes the motion baseline for the scan. */
     fun captureKeyframeIfCameraMoved(arCoreFrame: Frame): KeyframeScanProgress? {
         if (!isCapturing) return null
+        val selectedCameraPose = selectTrackedCameraPoseForFirstOrMovedFrame(arCoreFrame) ?: return null
+        val nextKeyframeId = capturedKeyframes.size
+        val acceptedKeyframe = ArCoreKeyframeCapture.tryCaptureKeyframe(arCoreFrame, keyframeId = nextKeyframeId)
+            ?: return null
+
+        capturedKeyframes.add(acceptedKeyframe)
+        cameraPoseAtLastAcceptedKeyframe = selectedCameraPose
+        if (capturedKeyframes.size == MAX_KEYFRAMES_PER_SCAN) return finishScan()
+        return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
+    }
+
+    private fun selectTrackedCameraPoseForFirstOrMovedFrame(arCoreFrame: Frame): Pose? {
         val frameTimestampNanoseconds = arCoreFrame.timestamp
         if (frameTimestampNanoseconds == 0L) return null
 
@@ -48,25 +59,17 @@ internal class KeyframeScanCapture {
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return null
 
         val cameraPoseForCurrentFrame = arCoreCamera.pose
-        val cameraPoseForLastKeyframe = cameraPoseAtLastAcceptedKeyframe
+        val cameraPoseForLastKeyframe = cameraPoseAtLastAcceptedKeyframe ?: return cameraPoseForCurrentFrame
         if (
-            cameraPoseForLastKeyframe != null &&
-            !cameraMotionSinceLastKeyframeMeetsThreshold(cameraPoseForLastKeyframe, cameraPoseForCurrentFrame)
+            cameraTranslationReachesKeyframeThreshold(cameraPoseForLastKeyframe, cameraPoseForCurrentFrame) ||
+            cameraRotationReachesKeyframeThreshold(cameraPoseForLastKeyframe, cameraPoseForCurrentFrame)
         ) {
-            return null
+            return cameraPoseForCurrentFrame
         }
-
-        val nextKeyframeId = capturedKeyframes.size
-        val acceptedKeyframe = ArCoreKeyframeCapture.tryCaptureKeyframe(arCoreFrame, keyframeId = nextKeyframeId)
-            ?: return null
-        capturedKeyframes.add(acceptedKeyframe)
-        cameraPoseAtLastAcceptedKeyframe = cameraPoseForCurrentFrame
-
-        if (capturedKeyframes.size == MAX_KEYFRAMES_PER_SCAN) return finishScan()
-        return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
+        return null
     }
 
-    private fun cameraMotionSinceLastKeyframeMeetsThreshold(
+    private fun cameraTranslationReachesKeyframeThreshold(
         cameraPoseForLastKeyframe: Pose,
         cameraPoseForCurrentFrame: Pose,
     ): Boolean {
@@ -75,8 +78,13 @@ internal class KeyframeScanCapture {
         val cameraDeltaZMetres = cameraPoseForCurrentFrame.tz() - cameraPoseForLastKeyframe.tz()
         val cameraTranslationMetresSquared = cameraDeltaXMetres * cameraDeltaXMetres +
             cameraDeltaYMetres * cameraDeltaYMetres + cameraDeltaZMetres * cameraDeltaZMetres
-        if (cameraTranslationMetresSquared >= MIN_TRANSLATION_METRES_SQUARED) return true
+        return cameraTranslationMetresSquared >= MIN_TRANSLATION_METRES_SQUARED
+    }
 
+    private fun cameraRotationReachesKeyframeThreshold(
+        cameraPoseForLastKeyframe: Pose,
+        cameraPoseForCurrentFrame: Pose,
+    ): Boolean {
         val rotationQuaternionDotProduct = cameraPoseForLastKeyframe.qx() * cameraPoseForCurrentFrame.qx() +
             cameraPoseForLastKeyframe.qy() * cameraPoseForCurrentFrame.qy() +
             cameraPoseForLastKeyframe.qz() * cameraPoseForCurrentFrame.qz() +
