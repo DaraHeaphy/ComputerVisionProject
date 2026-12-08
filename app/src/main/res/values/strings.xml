@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Scan-to-AR</string>
+    <string name="camera_permission_required">Camera access is needed to scan an object.</string>
+    <string name="allow_camera">Allow camera</string>
+    <string name="open_settings">Open settings</string>
+    <string name="waiting_for_arcore">Waiting for Google Play Services for AR…</string>
+    <string name="arcore_device_unsupported">This device does not support ARCore.</string>
+    <string name="arcore_unavailable">Google Play Services for AR could not start.</string>
+    <string name="camera_unavailable">The camera is unavailable. Close other camera apps and try again.</string>
+    <string name="retry_camera">Retry camera</string>
+    <string name="starting_camera">Starting the camera…</string>
+    <string name="tracking_ready">Tracking ready</string>
+    <string name="tracking_paused">Move the phone slowly to establish tracking.</string>
+    <string name="tracking_stopped">Tracking stopped.</string>
+    <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
+</resources>
