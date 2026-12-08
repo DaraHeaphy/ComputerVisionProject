@@ -47,8 +47,8 @@ class ScanActivity : Activity() {
     private var isCameraTrackingReady = false
     private var hasRequestedCameraPermission = false
     private var lastCameraTrackingStateReportedByGlThread: TrackingState? = null
-    private var latestScanCaptureProgress: KeyframeScanProgress? = null
-    private var isScanCommandPending = false
+    private var latestScanProgressFromGlThread: KeyframeScanProgress? = null
+    private var isAwaitingScanCommandResult = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +58,7 @@ class ScanActivity : Activity() {
         arCoreCameraRenderer = ArCameraRenderer(
             sessionController = arCoreSessionController,
             displayRotation = { cameraPreviewSurface.display?.rotation ?: Surface.ROTATION_0 },
-            onFrame = ::handleArCoreFrameOnGlThread,
+            onFrame = ::reportTrackingAndCaptureKeyframeOnGlThread,
             onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
         )
         cameraPreviewSurface.setEGLContextClientVersion(2)
@@ -167,10 +167,10 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun handleArCoreFrameOnGlThread(arCoreFrame: Frame) {
+    private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
         postCameraTrackingStatusIfChanged(arCoreFrame.camera.trackingState)
         val updatedScanCaptureProgress = keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame) ?: return
-        runOnUiThread { showScanCaptureProgress(updatedScanCaptureProgress) }
+        runOnUiThread { applyScanCaptureProgressToControls(updatedScanCaptureProgress) }
     }
 
     private fun postCameraTrackingStatusIfChanged(cameraTrackingState: TrackingState) {
@@ -190,12 +190,12 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun requestStartOrFinishScan() {
-        if (!isCameraPreviewResumed || isScanCommandPending) return
-        val shouldFinishCurrentScan = latestScanCaptureProgress?.isCapturing == true
+    private fun queueStartOrFinishScan() {
+        if (!isCameraPreviewResumed || isAwaitingScanCommandResult) return
+        val shouldFinishCurrentScan = latestScanProgressFromGlThread?.isCapturing == true
         if (!shouldFinishCurrentScan && !isCameraTrackingReady) return
 
-        isScanCommandPending = true
+        isAwaitingScanCommandResult = true
         updateScanCaptureControls()
         cameraPreviewSurface.queueEvent {
             val updatedScanCaptureProgress = if (shouldFinishCurrentScan) {
@@ -204,24 +204,24 @@ class ScanActivity : Activity() {
                 keyframeScanCapture.startNewScan()
             }
             runOnUiThread {
-                isScanCommandPending = false
-                showScanCaptureProgress(updatedScanCaptureProgress)
+                isAwaitingScanCommandResult = false
+                applyScanCaptureProgressToControls(updatedScanCaptureProgress)
             }
         }
     }
 
-    private fun showScanCaptureProgress(scanCaptureProgress: KeyframeScanProgress) {
-        latestScanCaptureProgress = scanCaptureProgress
+    private fun applyScanCaptureProgressToControls(scanCaptureProgress: KeyframeScanProgress) {
+        latestScanProgressFromGlThread = scanCaptureProgress
         updateScanCaptureControls()
     }
 
     private fun updateScanCaptureControls() {
-        val scanCaptureProgress = latestScanCaptureProgress
+        val scanCaptureProgress = latestScanProgressFromGlThread
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
-        val canStartOrFinishScan = isCameraPreviewResumed && (isCameraTrackingReady || isScanCapturing)
+        val shouldShowScanCaptureAction = isCameraPreviewResumed && (isCameraTrackingReady || isScanCapturing)
 
-        scanCaptureActionButton.visibility = if (canStartOrFinishScan) View.VISIBLE else View.GONE
-        scanCaptureActionButton.isEnabled = !isScanCommandPending
+        scanCaptureActionButton.visibility = if (shouldShowScanCaptureAction) View.VISIBLE else View.GONE
+        scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult
         scanCaptureActionButton.setText(
             when {
                 isScanCapturing -> R.string.finish_scan
@@ -298,7 +298,7 @@ class ScanActivity : Activity() {
         }
         scanCaptureActionButton = Button(this).apply {
             visibility = View.GONE
-            setOnClickListener { requestStartOrFinishScan() }
+            setOnClickListener { queueStartOrFinishScan() }
         }
         val statusPanelPaddingPixels = (16 * resources.displayMetrics.density).roundToInt()
         val cameraStatusPanel = LinearLayout(this).apply {
