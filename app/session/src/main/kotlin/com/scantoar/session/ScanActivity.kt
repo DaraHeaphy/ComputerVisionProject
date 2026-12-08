@@ -107,30 +107,34 @@ class ScanActivity : Activity() {
             return
         }
 
-        try {
-            val isArCoreSessionRunning = arCoreSessionController.resume()
-            if (!isArCoreSessionRunning) {
-                showCameraStatus(R.string.waiting_for_arcore)
-                return
-            }
+        if (resumeArCoreSessionOrShowStartupStatus()) resumeCameraPreviewRendering()
+    }
+
+    private fun resumeArCoreSessionOrShowStartupStatus(): Boolean {
+        val isArCoreSessionRunning = try {
+            arCoreSessionController.resume()
         } catch (exception: UnavailableDeviceNotCompatibleException) {
             Log.w(TAG, "ARCore device unsupported", exception)
             showCameraStatus(R.string.arcore_device_unsupported)
-            return
+            return false
         } catch (exception: UnavailableException) {
             showArCoreStartupFailure(exception)
-            return
+            return false
         } catch (exception: FatalException) {
             showArCoreStartupFailure(exception)
-            return
+            return false
         } catch (exception: CameraNotAvailableException) {
             showCameraUnavailableWithRetry(exception)
-            return
+            return false
         } catch (_: SecurityException) {
             showCameraPermissionRequestOrSettings()
-            return
+            return false
         }
+        if (!isArCoreSessionRunning) showCameraStatus(R.string.waiting_for_arcore)
+        return isArCoreSessionRunning
+    }
 
+    private fun resumeCameraPreviewRendering() {
         showCameraStatusWithOpenCvWarningIfNeeded(R.string.starting_camera)
         cameraPreviewSurface.queueEvent {
             lastCameraTrackingStateReportedByGlThread = null
@@ -145,7 +149,7 @@ class ScanActivity : Activity() {
         isCameraPreviewResumed = false
         isCameraTrackingReady = false
         updateScanCaptureControls()
-        // Stop frame updates before pausing the native session they use.
+        // The GL thread can still be inside Session.update() until the surface pauses.
         cameraPreviewSurface.onPause()
         arCoreSessionController.pause()
     }
@@ -217,9 +221,13 @@ class ScanActivity : Activity() {
 
     private fun updateScanCaptureControls() {
         val scanCaptureProgress = latestScanProgressFromGlThread
+        updateScanCaptureActionButton(scanCaptureProgress)
+        updateScanProgressText(scanCaptureProgress)
+    }
+
+    private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
         val shouldShowScanCaptureAction = isCameraPreviewResumed && (isCameraTrackingReady || isScanCapturing)
-
         scanCaptureActionButton.visibility = if (shouldShowScanCaptureAction) View.VISIBLE else View.GONE
         scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult
         scanCaptureActionButton.setText(
@@ -229,13 +237,15 @@ class ScanActivity : Activity() {
                 else -> R.string.start_new_scan
             },
         )
+    }
 
+    private fun updateScanProgressText(scanCaptureProgress: KeyframeScanProgress?) {
         if (!isCameraPreviewResumed || scanCaptureProgress == null) {
             scanProgressTextView.visibility = View.GONE
             return
         }
 
-        val scanProgressMessageResourceId = if (isScanCapturing) {
+        val scanProgressMessageResourceId = if (scanCaptureProgress.isCapturing) {
             R.string.scan_capture_progress
         } else {
             R.string.scan_capture_finished
