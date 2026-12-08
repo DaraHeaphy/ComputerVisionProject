@@ -1,126 +1,146 @@
 package com.scantoar.session
 
 import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
-import android.opengl.GLES20 as Gl
+import android.opengl.GLES20
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal class CameraBackgroundRenderer {
-    private val screenVertices = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
+    private val fullScreenQuadClipSpaceCoordinates = ByteBuffer.allocateDirect(QUAD_COORDINATE_BUFFER_SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
         .apply {
             put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
             rewind()
         }
-    private val textureCoordinates = ByteBuffer.allocateDirect(8 * Float.SIZE_BYTES)
+    private val cameraImageTextureUvCoordinates = ByteBuffer.allocateDirect(QUAD_COORDINATE_BUFFER_SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
 
-    private var shaderProgram = 0
-    private var screenPositionAttribute = 0
-    private var textureCoordinateAttribute = 0
-    private var cameraTextureUniform = 0
-    private var textureCoordinatesReady = false
+    private var cameraBackgroundProgramId = 0
+    private var clipSpacePositionAttributeLocation = 0
+    private var cameraTextureUvAttributeLocation = 0
+    private var cameraImageSamplerUniformLocation = 0
+    private var hasTransformedCameraTextureCoordinates = false
 
     var cameraTextureId = 0
         private set
 
     fun initialize() {
-        val textureIds = IntArray(1)
-        Gl.glGenTextures(1, textureIds, 0)
-        cameraTextureId = textureIds.single()
-        Gl.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
-        Gl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, Gl.GL_TEXTURE_MIN_FILTER, Gl.GL_LINEAR)
-        Gl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, Gl.GL_TEXTURE_MAG_FILTER, Gl.GL_LINEAR)
-        Gl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, Gl.GL_TEXTURE_WRAP_S, Gl.GL_CLAMP_TO_EDGE)
-        Gl.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, Gl.GL_TEXTURE_WRAP_T, Gl.GL_CLAMP_TO_EDGE)
+        val generatedExternalTextureIds = IntArray(1)
+        GLES20.glGenTextures(1, generatedExternalTextureIds, 0)
+        cameraTextureId = generatedExternalTextureIds.single()
+        GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
-        shaderProgram = createShaderProgram()
-        screenPositionAttribute = Gl.glGetAttribLocation(shaderProgram, "screenPosition")
-        textureCoordinateAttribute = Gl.glGetAttribLocation(shaderProgram, "textureCoordinate")
-        cameraTextureUniform = Gl.glGetUniformLocation(shaderProgram, "cameraTexture")
-        textureCoordinatesReady = false
+        cameraBackgroundProgramId = linkCameraBackgroundProgram()
+        clipSpacePositionAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "clipSpacePosition")
+        cameraTextureUvAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "cameraTextureUv")
+        cameraImageSamplerUniformLocation = GLES20.glGetUniformLocation(cameraBackgroundProgramId, "cameraImageSampler")
+        hasTransformedCameraTextureCoordinates = false
     }
 
-    fun draw(frame: Frame) {
-        if (!textureCoordinatesReady || frame.hasDisplayGeometryChanged()) {
-            screenVertices.rewind()
-            textureCoordinates.rewind()
-            frame.transformCoordinates2d(
+    fun draw(arCoreFrame: Frame) {
+        if (!hasTransformedCameraTextureCoordinates || arCoreFrame.hasDisplayGeometryChanged()) {
+            fullScreenQuadClipSpaceCoordinates.rewind()
+            cameraImageTextureUvCoordinates.rewind()
+            arCoreFrame.transformCoordinates2d(
                 Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
-                screenVertices,
+                fullScreenQuadClipSpaceCoordinates,
                 Coordinates2d.TEXTURE_NORMALIZED,
-                textureCoordinates,
+                cameraImageTextureUvCoordinates,
             )
-            textureCoordinatesReady = true
+            hasTransformedCameraTextureCoordinates = true
         }
 
-        Gl.glUseProgram(shaderProgram)
-        Gl.glActiveTexture(Gl.GL_TEXTURE0)
-        Gl.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
-        Gl.glUniform1i(cameraTextureUniform, 0)
+        GLES20.glUseProgram(cameraBackgroundProgramId)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + CAMERA_TEXTURE_UNIT_INDEX)
+        GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
+        GLES20.glUniform1i(cameraImageSamplerUniformLocation, CAMERA_TEXTURE_UNIT_INDEX)
 
-        screenVertices.rewind()
-        textureCoordinates.rewind()
-        Gl.glVertexAttribPointer(screenPositionAttribute, 2, Gl.GL_FLOAT, false, 0, screenVertices)
-        Gl.glVertexAttribPointer(textureCoordinateAttribute, 2, Gl.GL_FLOAT, false, 0, textureCoordinates)
-        Gl.glEnableVertexAttribArray(screenPositionAttribute)
-        Gl.glEnableVertexAttribArray(textureCoordinateAttribute)
-        Gl.glDrawArrays(Gl.GL_TRIANGLE_STRIP, 0, 4)
-        Gl.glDisableVertexAttribArray(screenPositionAttribute)
-        Gl.glDisableVertexAttribArray(textureCoordinateAttribute)
+        fullScreenQuadClipSpaceCoordinates.rewind()
+        cameraImageTextureUvCoordinates.rewind()
+        GLES20.glVertexAttribPointer(
+            clipSpacePositionAttributeLocation,
+            COORDINATES_PER_QUAD_VERTEX,
+            GLES20.GL_FLOAT,
+            false,
+            0,
+            fullScreenQuadClipSpaceCoordinates,
+        )
+        GLES20.glVertexAttribPointer(
+            cameraTextureUvAttributeLocation,
+            COORDINATES_PER_QUAD_VERTEX,
+            GLES20.GL_FLOAT,
+            false,
+            0,
+            cameraImageTextureUvCoordinates,
+        )
+        GLES20.glEnableVertexAttribArray(clipSpacePositionAttributeLocation)
+        GLES20.glEnableVertexAttribArray(cameraTextureUvAttributeLocation)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, FULL_SCREEN_QUAD_VERTEX_COUNT)
+        GLES20.glDisableVertexAttribArray(clipSpacePositionAttributeLocation)
+        GLES20.glDisableVertexAttribArray(cameraTextureUvAttributeLocation)
     }
 
-    private fun createShaderProgram(): Int {
-        val vertexShader = compileShader(Gl.GL_VERTEX_SHADER, VERTEX_SHADER_SOURCE)
-        val fragmentShader = compileShader(Gl.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE)
-        val program = Gl.glCreateProgram()
-        Gl.glAttachShader(program, vertexShader)
-        Gl.glAttachShader(program, fragmentShader)
-        Gl.glLinkProgram(program)
-        Gl.glDeleteShader(vertexShader)
-        Gl.glDeleteShader(fragmentShader)
+    private fun linkCameraBackgroundProgram(): Int {
+        val vertexShaderId = compileGlesShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER_SOURCE)
+        val fragmentShaderId = compileGlesShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE)
+        val programId = GLES20.glCreateProgram()
+        GLES20.glAttachShader(programId, vertexShaderId)
+        GLES20.glAttachShader(programId, fragmentShaderId)
+        GLES20.glLinkProgram(programId)
+        GLES20.glDeleteShader(vertexShaderId)
+        GLES20.glDeleteShader(fragmentShaderId)
 
-        val linkStatus = IntArray(1)
-        Gl.glGetProgramiv(program, Gl.GL_LINK_STATUS, linkStatus, 0)
-        check(linkStatus[0] == Gl.GL_TRUE) { Gl.glGetProgramInfoLog(program) }
-        return program
+        val programLinkStatus = IntArray(1)
+        GLES20.glGetProgramiv(programId, GLES20.GL_LINK_STATUS, programLinkStatus, 0)
+        check(programLinkStatus[0] == GLES20.GL_TRUE) { GLES20.glGetProgramInfoLog(programId) }
+        return programId
     }
 
-    private fun compileShader(shaderType: Int, source: String): Int {
-        val shader = Gl.glCreateShader(shaderType)
-        Gl.glShaderSource(shader, source)
-        Gl.glCompileShader(shader)
+    private fun compileGlesShader(glesShaderType: Int, shaderSource: String): Int {
+        val shaderId = GLES20.glCreateShader(glesShaderType)
+        GLES20.glShaderSource(shaderId, shaderSource)
+        GLES20.glCompileShader(shaderId)
 
-        val compileStatus = IntArray(1)
-        Gl.glGetShaderiv(shader, Gl.GL_COMPILE_STATUS, compileStatus, 0)
-        check(compileStatus[0] == Gl.GL_TRUE) { Gl.glGetShaderInfoLog(shader) }
-        return shader
+        val shaderCompileStatus = IntArray(1)
+        GLES20.glGetShaderiv(shaderId, GLES20.GL_COMPILE_STATUS, shaderCompileStatus, 0)
+        check(shaderCompileStatus[0] == GLES20.GL_TRUE) { GLES20.glGetShaderInfoLog(shaderId) }
+        return shaderId
     }
 
     private companion object {
+        const val FULL_SCREEN_QUAD_VERTEX_COUNT = 4
+        const val COORDINATES_PER_QUAD_VERTEX = 2
+        const val QUAD_COORDINATE_BUFFER_SIZE_BYTES =
+            FULL_SCREEN_QUAD_VERTEX_COUNT * COORDINATES_PER_QUAD_VERTEX * Float.SIZE_BYTES
+        const val CAMERA_TEXTURE_UNIT_INDEX = 0
+
         const val VERTEX_SHADER_SOURCE = """
-            attribute vec2 screenPosition;
-            attribute vec2 textureCoordinate;
-            varying mediump vec2 cameraUv;
+            attribute vec2 clipSpacePosition;
+            attribute vec2 cameraTextureUv;
+            varying mediump vec2 interpolatedCameraTextureUv;
 
             void main() {
-                gl_Position = vec4(screenPosition, 0.0, 1.0);
-                cameraUv = textureCoordinate;
+                gl_Position = vec4(clipSpacePosition, 0.0, 1.0);
+                interpolatedCameraTextureUv = cameraTextureUv;
             }
         """
 
         const val FRAGMENT_SHADER_SOURCE = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
-            uniform samplerExternalOES cameraTexture;
-            varying mediump vec2 cameraUv;
+            uniform samplerExternalOES cameraImageSampler;
+            varying mediump vec2 interpolatedCameraTextureUv;
 
             void main() {
-                gl_FragColor = texture2D(cameraTexture, cameraUv);
+                gl_FragColor = texture2D(cameraImageSampler, interpolatedCameraTextureUv);
             }
         """
     }
