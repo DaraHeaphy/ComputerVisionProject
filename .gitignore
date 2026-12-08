@@ -1,4 +1,6 @@
 /scan-to-ar-implementation-plan-v3.md
+.idea/
+.vscode/
 
 /.gradle/
 /.kotlin/
