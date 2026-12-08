@@ -52,10 +52,19 @@ internal class KeypointTrackBuilder {
     }
 
     private fun findGroupRepresentative(observation: KeypointObservation): KeypointObservation {
-        val parentObservation = parentObservationInUnionFind.getOrPut(observation) { observation }
-        if (parentObservation == observation) return observation
-        val groupRepresentative = findGroupRepresentative(parentObservation)
-        parentObservationInUnionFind[observation] = groupRepresentative
+        var groupRepresentative = parentObservationInUnionFind.getOrPut(observation) { observation }
+        while (true) {
+            val parentOfCandidate = parentObservationInUnionFind.getValue(groupRepresentative)
+            if (parentOfCandidate == groupRepresentative) break
+            groupRepresentative = parentOfCandidate
+        }
+
+        var observationOnPathToRepresentative = observation
+        while (observationOnPathToRepresentative != groupRepresentative) {
+            val nextObservationOnPath = parentObservationInUnionFind.getValue(observationOnPathToRepresentative)
+            parentObservationInUnionFind[observationOnPathToRepresentative] = groupRepresentative
+            observationOnPathToRepresentative = nextObservationOnPath
+        }
         return groupRepresentative
     }
 }

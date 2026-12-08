@@ -2,6 +2,7 @@ package com.scantoar.render
 
 import android.opengl.GLES20 as Gl
 import android.opengl.Matrix
+import com.google.ar.core.Anchor
 import com.google.ar.core.TrackingState
 
 /**
@@ -43,14 +44,20 @@ class ScanVolumeWireframeRenderer {
         Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, 0)
     }
 
-    /** Matrices are 4x4 column-major, as ARCore's camera gives them. Draws nothing while the box is not tracked. */
+    /**
+     * Takes the values ScanVolumeController exposes (scanVolumeAnchor, scanVolumeSizeMetres, isLockedForScanning).
+     * Matrices are 4x4 column-major, as ARCore's camera gives them. Draws nothing while the box is not tracked.
+     */
     fun drawScanVolume(
-        scanVolumeController: ScanVolumeController, projectionMatrix: FloatArray, viewMatrix: FloatArray
+        scanVolumeAnchor: Anchor?,
+        scanVolumeSizeMetres: FloatArray,
+        isLockedForScanning: Boolean,
+        projectionMatrix: FloatArray,
+        viewMatrix: FloatArray,
     ) {
-        val scanVolumeAnchor = scanVolumeController.scanVolumeAnchor ?: return
-        if (scanVolumeAnchor.trackingState != TrackingState.TRACKING) return
+        if (scanVolumeAnchor == null || scanVolumeAnchor.trackingState != TrackingState.TRACKING) return
+        require(scanVolumeSizeMetres.size == 3) { "scanVolumeSizeMetres must hold width, height and depth" }
 
-        val scanVolumeSizeMetres = scanVolumeController.scanVolumeSizeMetres
         scanVolumeAnchor.pose.toMatrix(worldFromAnchorMatrix, 0)
         Matrix.scaleM(
             worldFromStretchedBoxMatrix, 0, worldFromAnchorMatrix, 0,
@@ -58,7 +65,7 @@ class ScanVolumeWireframeRenderer {
         )
         Matrix.multiplyMM(viewFromStretchedBoxMatrix, 0, viewMatrix, 0, worldFromStretchedBoxMatrix, 0)
         Matrix.multiplyMM(modelViewProjectionMatrix, 0, projectionMatrix, 0, viewFromStretchedBoxMatrix, 0)
-        val lineColour = if (scanVolumeController.isLockedForScanning) LOCKED_COLOUR_GREEN else ADJUSTABLE_COLOUR_CYAN
+        val lineColour = if (isLockedForScanning) LOCKED_COLOUR_GREEN else ADJUSTABLE_COLOUR_CYAN
 
         Gl.glUseProgram(shaderProgram)
         Gl.glUniformMatrix4fv(modelViewProjectionUniform, 1, false, modelViewProjectionMatrix, 0)

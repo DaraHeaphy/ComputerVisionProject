@@ -18,8 +18,7 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         keypointsInImageB: DetectedKeypoints,
     ): List<KeypointMatch> {
         val bothImagesHaveEnoughKeypointsForRatioTest =
-            keypointsInImageA.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT &&
-                keypointsInImageB.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT
+            keypointsInImageA.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT && keypointsInImageB.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT
         if (!bothImagesHaveEnoughKeypointsForRatioTest) return emptyList()
         val matchesPassingRatioTest = keepMatchesPassingLoweRatioTest(keypointsInImageA, keypointsInImageB)
         return keepOnlyClosestMatchPerKeypointInImageB(matchesPassingRatioTest)
@@ -41,10 +40,14 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
             NEAREST_CANDIDATES_PER_KEYPOINT,
         )
 
+        val nearestAndSecondNearestPerKeypointInA = try {
+            twoNearestCandidatesPerKeypointInA.map { candidatesMat -> candidatesMat.toArray() }
+        } finally {
+            twoNearestCandidatesPerKeypointInA.forEach { candidatesMat -> candidatesMat.release() }
+        }
+
         val matchesPassingRatioTest = ArrayList<KeypointMatch>()
-        for (candidatesMat in twoNearestCandidatesPerKeypointInA) {
-            val nearestAndSecondNearest = candidatesMat.toArray()
-            candidatesMat.release()
+        for (nearestAndSecondNearest in nearestAndSecondNearestPerKeypointInA) {
             if (nearestAndSecondNearest.size < NEAREST_CANDIDATES_PER_KEYPOINT) continue
             val nearestCandidate = nearestAndSecondNearest[0]
             val secondNearestCandidate = nearestAndSecondNearest[1]

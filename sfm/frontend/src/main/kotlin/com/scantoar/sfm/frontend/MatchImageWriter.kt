@@ -82,6 +82,26 @@ object MatchImageWriter {
         require(drawEveryNthMatch >= 1) { "drawEveryNthMatch must be at least 1" }
 
         val sideBySideImage = placeKeyframesSideBySide(keyframeA, keyframeB)
+        try {
+            drawMatchLinesAndCaption(
+                sideBySideImage, keyframeA, matchedPixelCoordinatesInA, keyframeB, matchedPixelCoordinatesInB,
+                drawEveryNthMatch,
+            )
+        } catch (drawingFailure: RuntimeException) {
+            sideBySideImage.release()
+            throw drawingFailure
+        }
+        return sideBySideImage
+    }
+
+    private fun drawMatchLinesAndCaption(
+        sideBySideImage: Mat,
+        keyframeA: Keyframe,
+        matchedPixelCoordinatesInA: FloatArray,
+        keyframeB: Keyframe,
+        matchedPixelCoordinatesInB: FloatArray,
+        drawEveryNthMatch: Int,
+    ) {
         val horizontalOffsetOfImageB = keyframeA.intrinsics.width.toDouble()
         val matchCount = matchedPixelCoordinatesInA.size / 2
         for (matchIndex in 0 until matchCount step drawEveryNthMatch) {
@@ -104,7 +124,6 @@ object MatchImageWriter {
             CAPTION_COLOUR_WHITE,
             CAPTION_THICKNESS_PIXELS,
         )
-        return sideBySideImage
     }
 
     private fun placeKeyframesSideBySide(keyframeA: Keyframe, keyframeB: Keyframe): Mat = useMatsThenRelease {

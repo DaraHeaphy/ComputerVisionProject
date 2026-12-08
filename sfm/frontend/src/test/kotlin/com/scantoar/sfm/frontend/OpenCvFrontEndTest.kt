@@ -64,8 +64,7 @@ class OpenCvFrontEndTest {
             }
         }
         println(
-            "correspondences within $allowedPositionErrorPixels px: " +
-                "$correspondencesWithinAllowedError / $totalCorrespondences",
+            "correspondences within $allowedPositionErrorPixels px: " + "$correspondencesWithinAllowedError / $totalCorrespondences",
         )
         assertTrue(totalCorrespondences > 0)
         assertTrue(correspondencesWithinAllowedError >= 0.97 * totalCorrespondences)
@@ -116,6 +115,41 @@ class OpenCvFrontEndTest {
                 "$statistics should be accepted"
             )
         }
+    }
+
+    @Test
+    fun onlyAcceptedPairsWithEnoughMatchesAreReturned() {
+        val keyframes = renderShots(shotCount = 5)
+        val matchesInConsistentTracksPerPair =
+            OpenCvFrontEnd().matchKeyframesWithStatistics(keyframes).statisticsPerKeyframePair.map { statistics -> statistics.matchesInConsistentTracks }
+        val minimumVerifiedMatchesToAcceptPair =
+            (matchesInConsistentTracksPerPair.min() + matchesInConsistentTracksPerPair.max() + 1) / 2
+
+        val frontEndResult =
+            OpenCvFrontEnd(FrontEndParameters(minimumVerifiedMatchesToAcceptPair = minimumVerifiedMatchesToAcceptPair)).matchKeyframesWithStatistics(
+                keyframes
+            )
+
+        for (verifiedPair in frontEndResult.verifiedPairs) {
+            assertTrue(verifiedPair.trackIds.size >= minimumVerifiedMatchesToAcceptPair)
+        }
+        val returnedKeyframeIdPairs =
+            frontEndResult.verifiedPairs.map { verifiedPair -> verifiedPair.keyframeA to verifiedPair.keyframeB }
+        val acceptedKeyframeIdPairs =
+            frontEndResult.statisticsPerKeyframePair.filter { statistics -> statistics.pairAccepted }
+                .map { statistics -> statistics.keyframeIdA to statistics.keyframeIdB }
+        assertEquals(acceptedKeyframeIdPairs, returnedKeyframeIdPairs)
+        assertTrue(acceptedKeyframeIdPairs.isNotEmpty())
+        assertTrue(acceptedKeyframeIdPairs.size < frontEndResult.statisticsPerKeyframePair.size)
+    }
+
+    @Test
+    fun parametersThatCannotWorkAreRefused() {
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(maximumOrbKeypointsPerImage = 0) }
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(loweRatioTestThreshold = 1.5f) }
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(laterKeyframesToMatchEachKeyframeWith = 0) }
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(ransacConfidence = 1.0) }
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(minimumVerifiedMatchesToAcceptPair = 4) }
     }
 
     @Test

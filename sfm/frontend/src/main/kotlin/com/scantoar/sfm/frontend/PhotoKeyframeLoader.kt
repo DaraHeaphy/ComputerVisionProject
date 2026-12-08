@@ -24,6 +24,10 @@ object PhotoKeyframeLoader {
         maximumLongerSidePixels: Int = 1280,
         focalLengthAsFractionOfLongerSide: Float = 0.75f, // close to a phone main camera
     ): List<Keyframe> {
+        require(maximumLongerSidePixels > 0) { "maximumLongerSidePixels must be positive" }
+        require(focalLengthAsFractionOfLongerSide > 0f && focalLengthAsFractionOfLongerSide.isFinite()) {
+            "focalLengthAsFractionOfLongerSide must be positive and finite"
+        }
         val photoFilesSortedByName =
             photoDirectory.listFiles { file -> file.isFile && file.extension.lowercase() in SUPPORTED_PHOTO_EXTENSIONS }
                 ?.sortedBy { file -> padNumbersSoTheySortByValue(file.name) }
@@ -44,7 +48,8 @@ object PhotoKeyframeLoader {
         val grayAndRgbPlanes = useMatsThenRelease {
             val photoInBgrOrder = releaseLater(Imgcodecs.imread(photoFile.absolutePath, Imgcodecs.IMREAD_COLOR))
             if (photoInBgrOrder.empty()) throw IOException("Cannot decode ${photoFile.name}")
-            val resizedPhotoInBgrOrder = releaseLater(shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels))
+            val resizedPhotoInBgrOrder =
+                releaseLater(shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels))
             convertBgrMatToGrayAndRgbPlanes(resizedPhotoInBgrOrder)
         }
         return Keyframe(

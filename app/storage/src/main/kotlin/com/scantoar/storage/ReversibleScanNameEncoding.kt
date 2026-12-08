@@ -6,9 +6,10 @@ internal object ReversibleScanNameEncoding {
     private const val MAXIMUM_ENCODED_FILE_NAME_LENGTH = 200
 
     /**
-     * Letters, digits, '_' and '-' are kept; every other character becomes '%' and its UTF-8 bytes in hex.
-     * The mapping is reversible, so two different names never share a file, and no name can contain a path
-     * separator or be "." or "..".
+     * Lowercase ASCII letters, digits, '_' and '-' are kept; every other character becomes '%' and its UTF-8
+     * bytes in hex. Uppercase letters are encoded too, so "Mug" and "mug" stay separate files on case-insensitive
+     * file systems. The mapping is reversible, so two different names never share a file, and no name can
+     * contain a path separator or be "." or "..".
      */
     fun convertScanNameToEncodedFileName(scanName: String): String {
         require(scanName.isNotBlank()) { "Scan name must not be blank" }
@@ -16,7 +17,7 @@ internal object ReversibleScanNameEncoding {
         for (utf8Byte in scanName.toByteArray(Charsets.UTF_8)) {
             val byteValue = utf8Byte.toInt() and 0xFF
             val byteAsCharacter = byteValue.toChar()
-            val keptAsIs = byteValue < 0x80 && (byteAsCharacter.isLetterOrDigit() || byteAsCharacter in "_-")
+            val keptAsIs = byteAsCharacter in 'a'..'z' || byteAsCharacter in '0'..'9' || byteAsCharacter in "_-"
             if (keptAsIs) encodedFileName.append(byteAsCharacter) else encodedFileName.append("%%%02X".format(byteValue))
         }
         require(encodedFileName.length <= MAXIMUM_ENCODED_FILE_NAME_LENGTH) { "Scan name '$scanName' is too long" }

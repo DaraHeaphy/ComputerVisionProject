@@ -29,7 +29,7 @@ internal object ScannedModelBinaryCodec {
     private const val HAS_RECONSTRUCTION_REPORT_FLAG = 4
 
     fun encodeSavedScanToBytes(savedScan: SavedScan): ByteArray {
-        validateModelAgainstContract(savedScan.model)
+        ScannedModelContractValidator.validateModelAgainstContract(savedScan.model)
         val contentByteCount = countEncodedBytesBeforeChecksum(savedScan)
         val fileBuffer = ByteBuffer.allocate(contentByteCount + CHECKSUM_BYTE_COUNT).order(ByteOrder.BIG_ENDIAN)
 
@@ -71,7 +71,9 @@ internal object ScannedModelBinaryCodec {
         putFloatsInBulk(fileBuffer, model.colors)
         model.normals?.let { vertexNormals -> putFloatsInBulk(fileBuffer, vertexNormals) }
         model.indices?.let { triangleIndices -> putIntsInBulk(fileBuffer, triangleIndices) }
-        savedScan.reconstructionReport?.let { reconstructionReport -> writeReconstructionReport(fileBuffer, reconstructionReport) }
+        savedScan.reconstructionReport?.let { reconstructionReport ->
+            writeReconstructionReport(fileBuffer, reconstructionReport)
+        }
     }
 
     /** @throws ModelFileFormatException for foreign, corrupted, truncated, oversized or invalid files. */
@@ -154,7 +156,7 @@ internal object ScannedModelBinaryCodec {
             if (fileHeader.hasReconstructionReport) readReconstructionReport(fileReader) else null
 
         val model = ScannedModel(vertices, colours, triangleIndices, normals)
-        validateModelAgainstContract(model)
+        ScannedModelContractValidator.validateModelAgainstContract(model)
         return SavedScan(model, reconstructionReport, fileHeader.createdAtEpochMilliseconds)
     }
 
@@ -184,29 +186,6 @@ internal object ScannedModelBinaryCodec {
         fileReader.asIntBuffer().get(intValues)
         fileReader.position(fileReader.position() + intCount * Int.SIZE_BYTES)
         return intValues
-    }
-
-    /** The model rules from the team contract. Throws IllegalArgumentException naming the broken rule. */
-    fun validateModelAgainstContract(model: ScannedModel) {
-        require(model.vertices.isNotEmpty() && model.vertices.size % 3 == 0) { "Vertices must be non-empty xyz triples" }
-        require(model.colors.size == model.vertices.size) { "Colours must have one rgb triple per vertex" }
-        require(model.vertices.all { coordinate -> coordinate.isFinite() }) { "Non-finite vertex coordinate" }
-        require(model.colors.all { colourChannel -> colourChannel.isFinite() && colourChannel in 0f..1f }) {
-            "Colour outside [0,1]"
-        }
-        val vertexNormals = model.normals
-        if (vertexNormals != null) {
-            require(vertexNormals.size == model.vertices.size) { "Normals must have one triple per vertex" }
-            require(vertexNormals.all { normalComponent -> normalComponent.isFinite() }) { "Non-finite normal" }
-        }
-        val triangleIndices = model.indices
-        if (triangleIndices != null) {
-            val vertexCount = model.vertices.size / 3
-            require(triangleIndices.isNotEmpty() && triangleIndices.size % 3 == 0) {
-                "Indices must be a non-empty list of triangle triples"
-            }
-            require(triangleIndices.all { vertexIndex -> vertexIndex in 0 until vertexCount }) { "Index out of range" }
-        }
     }
 
     // A float cannot hold null, so a missing alignment error is stored as NaN.

@@ -18,8 +18,9 @@ object SyntheticPointCloudModels {
         for (gridIndexX in 0..lastGridIndex) {
             for (gridIndexY in 0..lastGridIndex) {
                 for (gridIndexZ in 0..lastGridIndex) {
-                    val pointIsOnCubeSurface =
-                        gridIndexX == 0 || gridIndexX == lastGridIndex || gridIndexY == 0 || gridIndexY == lastGridIndex || gridIndexZ == 0 || gridIndexZ == lastGridIndex
+                    val pointIsOnCubeSurface = listOf(gridIndexX, gridIndexY, gridIndexZ).any { gridIndex ->
+                        gridIndex == 0 || gridIndex == lastGridIndex
+                    }
                     if (!pointIsOnCubeSurface) continue
 
                     vertexCoordinates += gridIndexX * spacingBetweenPointsMetres - cubeEdgeMetres / 2

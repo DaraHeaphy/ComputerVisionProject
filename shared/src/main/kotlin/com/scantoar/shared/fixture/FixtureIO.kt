@@ -23,6 +23,7 @@ object FixtureIO {
     private const val BYTES_PER_RGB_PIXEL = 3
     private const val BYTES_PER_DEPTH_PIXEL = 2
     private const val BYTES_PER_CONFIDENCE_PIXEL = 1
+    private const val MAXIMUM_PIXELS_PER_IMAGE = 100_000_000L
 
     class LoadedFixture(
         val keyframesInCaptureOrder: List<Keyframe>,
@@ -30,16 +31,15 @@ object FixtureIO {
     )
 
     /** @throws IOException for a missing, malformed or inconsistent fixture, including bad JSON. */
-    fun readFixtureFromDirectory(fixtureDirectory: File): LoadedFixture =
-        try {
-            readFixtureFromDirectoryAllowingJsonExceptions(fixtureDirectory)
-        } catch (malformedIndexJson: JSONException) {
-            throw IOException(
-                "Malformed $INDEX_FILE_NAME in $fixtureDirectory: ${malformedIndexJson.message}", malformedIndexJson,
-            )
-        }
+    fun readFixtureFromDirectory(fixtureDirectory: File): LoadedFixture = try {
+        parseFixtureDirectory(fixtureDirectory)
+    } catch (malformedIndexJson: JSONException) {
+        throw IOException(
+            "Malformed $INDEX_FILE_NAME in $fixtureDirectory: ${malformedIndexJson.message}", malformedIndexJson,
+        )
+    }
 
-    private fun readFixtureFromDirectoryAllowingJsonExceptions(fixtureDirectory: File): LoadedFixture {
+    private fun parseFixtureDirectory(fixtureDirectory: File): LoadedFixture {
         val indexFile = File(fixtureDirectory, INDEX_FILE_NAME)
         if (!indexFile.isFile) throw IOException("No $INDEX_FILE_NAME in $fixtureDirectory")
         val indexJson = JSONObject(indexFile.readText(Charsets.UTF_8))
@@ -128,9 +128,8 @@ object FixtureIO {
         expectedByteCount: Int,
     ): ByteArray {
         // A name like "../secret" would read outside the fixture folder.
-        val fileNameLeavesFixtureFolder = fileNameFromIndex.isEmpty() ||
-            '/' in fileNameFromIndex || '\\' in fileNameFromIndex ||
-            fileNameFromIndex == "." || fileNameFromIndex == ".."
+        val fileNameLeavesFixtureFolder =
+            fileNameFromIndex.isEmpty() || '/' in fileNameFromIndex || '\\' in fileNameFromIndex || fileNameFromIndex == "." || fileNameFromIndex == ".."
         if (fileNameLeavesFixtureFolder) {
             throw IOException("Invalid file name '$fileNameFromIndex' (no path separators allowed)")
         }
@@ -155,6 +154,13 @@ object FixtureIO {
             height = intrinsicsJson.getInt("height"),
         )
         if (intrinsics.width <= 0 || intrinsics.height <= 0) throw IOException("Image size must be positive")
+        if (intrinsics.width.toLong() * intrinsics.height > MAXIMUM_PIXELS_PER_IMAGE) {
+            throw IOException("Image size ${intrinsics.width}x${intrinsics.height} is too large")
+        }
+        val focalLengthsArePositive =
+            intrinsics.fx.isFinite() && intrinsics.fy.isFinite() && intrinsics.fx > 0f && intrinsics.fy > 0f
+        if (!focalLengthsArePositive) throw IOException("Focal lengths must be positive and finite")
+        if (!intrinsics.cx.isFinite() || !intrinsics.cy.isFinite()) throw IOException("Principal point must be finite")
         return intrinsics
     }
 
@@ -162,7 +168,9 @@ object FixtureIO {
         if (jsonNumberArray.length() != expectedLength) {
             throw IOException("Expected $expectedLength numbers, got ${jsonNumberArray.length()}")
         }
-        return FloatArray(expectedLength) { arrayIndex -> jsonNumberArray.getDouble(arrayIndex).toFloat() }
+        val parsedNumbers = FloatArray(expectedLength) { arrayIndex -> jsonNumberArray.getDouble(arrayIndex).toFloat() }
+        if (!parsedNumbers.all { number -> number.isFinite() }) throw IOException("Numbers must be finite")
+        return parsedNumbers
     }
 
     // ByteBuffer reads big-endian unless told otherwise; the depth files are little-endian.

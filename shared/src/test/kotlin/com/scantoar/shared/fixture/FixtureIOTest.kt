@@ -50,7 +50,8 @@ class FixtureIOTest {
     private val temporaryDirectoriesToDelete = ArrayList<File>()
 
     @AfterTest
-    fun deleteTemporaryDirectories() = temporaryDirectoriesToDelete.forEach { directory -> directory.deleteRecursively() }
+    fun deleteTemporaryDirectories() =
+        temporaryDirectoriesToDelete.forEach { directory -> directory.deleteRecursively() }
 
     private fun createTemporaryDirectory(prefix: String): File =
         Files.createTempDirectory(prefix).toFile().also { directory -> temporaryDirectoriesToDelete += directory }
@@ -129,6 +130,31 @@ class FixtureIOTest {
         assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
     }
 
+    @Test
+    fun readFixtureFromDirectoryRejectsWrongDepthSizeDuplicateIdsFlatScanVolumeAndZeroFocalLength() {
+        val fixtureDirectory = createTemporaryFixtureDirectoryWithExpectedData()
+        val indexFile = File(fixtureDirectory, "index.json")
+        val originalIndexText = indexFile.readText()
+        val indexEdits: List<(JSONObject) -> Unit> = listOf(
+            { indexJson -> indexJson.getJSONArray("keyframes").getJSONObject(1).put("id", 0) },
+            { indexJson -> indexJson.getJSONObject("scanVolume").getJSONArray("sizeMetres").put(1, 0.0) },
+            { indexJson ->
+                indexJson.getJSONArray("keyframes").getJSONObject(0).getJSONObject("intrinsics").put("fx", 0.0)
+            },
+        )
+
+        for (editIndexJson in indexEdits) {
+            val editedIndexJson = JSONObject(originalIndexText)
+            editIndexJson(editedIndexJson)
+            indexFile.writeText(editedIndexJson.toString())
+            assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
+        }
+
+        indexFile.writeText(originalIndexText)
+        File(fixtureDirectory, "$indexOfOnlyKeyframeWithDepth-depth.bin").writeBytes(ByteArray(10))
+        assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
+    }
+
     private fun writeFixtureDirectoryInReadmeFormat(
         fixtureDirectory: File,
         keyframesToWrite: List<Keyframe>,
@@ -138,13 +164,10 @@ class FixtureIOTest {
         for (keyframe in keyframesToWrite) {
             File(fixtureDirectory, "${keyframe.id}-gray.bin").writeBytes(keyframe.gray)
             File(fixtureDirectory, "${keyframe.id}-rgb.bin").writeBytes(keyframe.rgb)
-            val keyframeJson = JSONObject()
-                .put("id", keyframe.id)
-                .put("timestampNs", keyframe.timestampNs)
+            val keyframeJson = JSONObject().put("id", keyframe.id).put("timestampNs", keyframe.timestampNs)
                 .put("intrinsics", convertIntrinsicsToJson(keyframe.intrinsics))
                 .put("arWorldFromCamera", convertFloatArrayToJson(keyframe.arWorldFromCamera))
-                .put("grayFile", "${keyframe.id}-gray.bin")
-                .put("rgbFile", "${keyframe.id}-rgb.bin")
+                .put("grayFile", "${keyframe.id}-gray.bin").put("rgbFile", "${keyframe.id}-rgb.bin")
             val depthFrame = keyframe.depth
             if (depthFrame != null) {
                 val littleEndianDepthBytes =
@@ -154,30 +177,25 @@ class FixtureIOTest {
                 File(fixtureDirectory, "${keyframe.id}-confidence.bin").writeBytes(depthFrame.confidence)
                 keyframeJson.put(
                     "depth",
-                    JSONObject()
-                        .put("intrinsics", convertIntrinsicsToJson(depthFrame.intrinsics))
+                    JSONObject().put("intrinsics", convertIntrinsicsToJson(depthFrame.intrinsics))
                         .put("depthMmFile", "${keyframe.id}-depth.bin")
                         .put("confidenceFile", "${keyframe.id}-confidence.bin"),
                 )
             }
             keyframeJsonArray.put(keyframeJson)
         }
-        val indexJson = JSONObject()
-            .put("version", 1)
-            .put(
-                "scanVolume",
-                JSONObject()
-                    .put("worldFromObject", convertFloatArrayToJson(scanVolumeToWrite.worldFromObject))
-                    .put("sizeMetres", convertFloatArrayToJson(scanVolumeToWrite.sizeMetres)),
-            )
-            .put("keyframes", keyframeJsonArray)
+        val indexJson = JSONObject().put("version", 1).put(
+            "scanVolume",
+            JSONObject().put("worldFromObject", convertFloatArrayToJson(scanVolumeToWrite.worldFromObject))
+                .put("sizeMetres", convertFloatArrayToJson(scanVolumeToWrite.sizeMetres)),
+        ).put("keyframes", keyframeJsonArray)
         File(fixtureDirectory, "index.json").writeText(indexJson.toString(2))
     }
 
-    private fun convertIntrinsicsToJson(intrinsics: Intrinsics) = JSONObject()
-        .put("fx", intrinsics.fx.toDouble()).put("fy", intrinsics.fy.toDouble())
-        .put("cx", intrinsics.cx.toDouble()).put("cy", intrinsics.cy.toDouble())
-        .put("width", intrinsics.width).put("height", intrinsics.height)
+    private fun convertIntrinsicsToJson(intrinsics: Intrinsics) =
+        JSONObject().put("fx", intrinsics.fx.toDouble()).put("fy", intrinsics.fy.toDouble())
+            .put("cx", intrinsics.cx.toDouble()).put("cy", intrinsics.cy.toDouble()).put("width", intrinsics.width)
+            .put("height", intrinsics.height)
 
     private fun convertFloatArrayToJson(floatValues: FloatArray): JSONArray {
         val jsonNumberArray = JSONArray()

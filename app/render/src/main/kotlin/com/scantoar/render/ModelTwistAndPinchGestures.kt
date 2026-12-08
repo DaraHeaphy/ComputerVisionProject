@@ -4,8 +4,6 @@ import android.content.Context
 import android.opengl.Matrix
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
@@ -15,19 +13,14 @@ import kotlin.math.atan2
  * Feed touch events on the UI thread and read the matrices on the GL thread.
  */
 class ModelTwistAndPinchGestures(context: Context) {
-    @Volatile
-    var yawRotationAboutVerticalAxisRadians = 0f
-        private set
+    private val twistAndPinchAccumulator = TwistAndPinchAccumulator()
 
-    @Volatile
-    var uniformScaleFactor = 1f
-        private set
+    val yawRotationAboutVerticalAxisRadians: Float get() = twistAndPinchAccumulator.yawRotationAboutVerticalAxisRadians
+
+    val uniformScaleFactor: Float get() = twistAndPinchAccumulator.uniformScaleFactor
 
     val isShownAtMeasuredSize: Boolean get() = uniformScaleFactor == 1f
 
-    // Pinch steps are multiplied into this unsnapped value; snapping it directly would undo every small step near 1.
-    private var accumulatedPinchScaleFactor = 1f
-    private var angleBetweenTwoFingersAtLastEventRadians: Float? = null
     private var currentTouchSequenceHadTwoFingers = false
     private val anchorFromModelMatrixScratch = FloatArray(16)
 
@@ -35,7 +28,7 @@ class ModelTwistAndPinchGestures(context: Context) {
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                applyPinchScaleFactorSnappingToMeasuredSize(detector.scaleFactor)
+                twistAndPinchAccumulator.applyPinchScaleFactorSnappingToMeasuredSize(detector.scaleFactor)
                 return true
             }
         },
@@ -51,24 +44,22 @@ class ModelTwistAndPinchGestures(context: Context) {
         if (touchEvent.pointerCount >= 2) currentTouchSequenceHadTwoFingers = true
 
         when (touchEvent.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> angleBetweenTwoFingersAtLastEventRadians =
-                measureAngleBetweenFirstTwoFingersRadians(touchEvent)
+            MotionEvent.ACTION_POINTER_DOWN -> twistAndPinchAccumulator.startTwistAtAngleBetweenFingers(
+                measureAngleBetweenFirstTwoFingersRadians(touchEvent),
+            )
 
             MotionEvent.ACTION_MOVE -> if (touchEvent.pointerCount >= 2) {
-                applyTwistSinceLastEvent(measureAngleBetweenFirstTwoFingersRadians(touchEvent))
+                twistAndPinchAccumulator.continueTwistToAngleBetweenFingers(
+                    measureAngleBetweenFirstTwoFingersRadians(touchEvent),
+                )
             }
 
-            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                angleBetweenTwoFingersAtLastEventRadians = null
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> twistAndPinchAccumulator.endTwist()
         }
         return currentTouchSequenceHadTwoFingers
     }
 
-    fun resetToMeasuredSizeAndOriginalRotation() {
-        yawRotationAboutVerticalAxisRadians = 0f
-        accumulatedPinchScaleFactor = 1f
-        uniformScaleFactor = 1f
-    }
+    fun resetToMeasuredSizeAndOriginalRotation() = twistAndPinchAccumulator.resetToMeasuredSizeAndOriginalRotation()
 
     /** Writes rotationAboutY(yaw) x uniformScale into the 4x4 column-major destination. */
     fun writeAnchorFromModelMatrix(destinationAnchorFromModelMatrix: FloatArray) {
@@ -84,34 +75,12 @@ class ModelTwistAndPinchGestures(context: Context) {
         Matrix.multiplyMM(destinationWorldFromModelMatrix, 0, worldFromAnchorMatrix, 0, anchorFromModelMatrixScratch, 0)
     }
 
-    private fun applyPinchScaleFactorSnappingToMeasuredSize(pinchScaleFactorSinceLastEvent: Float) {
-        accumulatedPinchScaleFactor = (accumulatedPinchScaleFactor * pinchScaleFactorSinceLastEvent).coerceIn(
-            MINIMUM_UNIFORM_SCALE_FACTOR, MAXIMUM_UNIFORM_SCALE_FACTOR
-        )
-        val isCloseToMeasuredSize = abs(accumulatedPinchScaleFactor - 1f) < SNAP_TO_MEASURED_SIZE_TOLERANCE
-        uniformScaleFactor = if (isCloseToMeasuredSize) 1f else accumulatedPinchScaleFactor
-    }
-
-    private fun applyTwistSinceLastEvent(angleBetweenTwoFingersNowRadians: Float) {
-        val angleBetweenTwoFingersBeforeRadians = angleBetweenTwoFingersAtLastEventRadians
-        angleBetweenTwoFingersAtLastEventRadians = angleBetweenTwoFingersNowRadians
-        if (angleBetweenTwoFingersBeforeRadians == null) return
-
-        // atan2 jumps from +pi to -pi when the fingers cross the screen's horizontal; wrapping keeps the step small.
-        var twistStepRadians = angleBetweenTwoFingersNowRadians - angleBetweenTwoFingersBeforeRadians
-        if (twistStepRadians > PI) twistStepRadians -= (2 * PI).toFloat()
-        if (twistStepRadians < -PI) twistStepRadians += (2 * PI).toFloat()
-
-        // Screen y points down, so a clockwise finger twist is a positive step; the model should turn clockwise too.
-        yawRotationAboutVerticalAxisRadians -= twistStepRadians
-    }
-
     private fun measureAngleBetweenFirstTwoFingersRadians(touchEvent: MotionEvent): Float =
         atan2(touchEvent.getY(1) - touchEvent.getY(0), touchEvent.getX(1) - touchEvent.getX(0))
 
     companion object {
-        const val MINIMUM_UNIFORM_SCALE_FACTOR = 0.25f
-        const val MAXIMUM_UNIFORM_SCALE_FACTOR = 4f
-        const val SNAP_TO_MEASURED_SIZE_TOLERANCE = 0.05f
+        const val MINIMUM_UNIFORM_SCALE_FACTOR = TwistAndPinchAccumulator.MINIMUM_UNIFORM_SCALE_FACTOR
+        const val MAXIMUM_UNIFORM_SCALE_FACTOR = TwistAndPinchAccumulator.MAXIMUM_UNIFORM_SCALE_FACTOR
+        const val SNAP_TO_MEASURED_SIZE_TOLERANCE = TwistAndPinchAccumulator.SNAP_TO_MEASURED_SIZE_TOLERANCE
     }
 }

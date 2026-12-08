@@ -1,10 +1,12 @@
 package com.scantoar.sfm.frontend
 
 import org.opencv.imgcodecs.Imgcodecs
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class PhotoKeyframeLoaderTest {
     @BeforeTest
@@ -38,5 +40,16 @@ class PhotoKeyframeLoaderTest {
         largeLandscapePhoto.release()
         smallPortraitPhoto.release()
         photoDirectory.deleteRecursively()
+    }
+
+    @Test
+    fun photoThatCannotBeDecodedFailsWithAnIoError() {
+        val photoDirectory = Files.createTempDirectory("photos").toFile()
+        photoDirectory.resolve("broken.jpg").writeText("not really a jpeg")
+        try {
+            assertFailsWith<IOException> { PhotoKeyframeLoader.loadPhotosAsKeyframesSortedByFileName(photoDirectory) }
+        } finally {
+            photoDirectory.deleteRecursively()
+        }
     }
 }

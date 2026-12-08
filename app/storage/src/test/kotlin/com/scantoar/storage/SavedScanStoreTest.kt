@@ -6,7 +6,9 @@ import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.ScannedModel
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.util.zip.CRC32
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -76,8 +78,8 @@ class SavedScanStoreTest {
     }
 
     @Test
-    fun namesDifferingOnlyInPunctuationOrPathCharactersKeepSeparateScans() {
-        val scanNames = listOf("shoe scan", "shoe_scan", "shoe.scan", "../shoe scan", "café")
+    fun namesDifferingOnlyInCasePunctuationOrPathCharactersKeepSeparateScans() {
+        val scanNames = listOf("shoe scan", "Shoe Scan", "shoe_scan", "shoe.scan", "../shoe scan", "café")
         for ((scanIndex, scanName) in scanNames.withIndex()) {
             savedScanStore.saveScan(scanName, SavedScan(colouredTriangleModel, null, scanIndex.toLong()))
         }
@@ -86,7 +88,8 @@ class SavedScanStoreTest {
         for ((scanIndex, scanName) in scanNames.withIndex()) {
             assertEquals(scanIndex.toLong(), savedScanStore.loadScan(scanName).createdAtEpochMilliseconds)
         }
-        assertEquals(scanNames.size, savedScansDirectory.listFiles()!!.size)
+        val fileNamesIgnoringCase = savedScansDirectory.listFiles()!!.map { file -> file.name.lowercase() }.toSet()
+        assertEquals(scanNames.size, fileNamesIgnoringCase.size)
     }
 
     @Test
@@ -112,6 +115,22 @@ class SavedScanStoreTest {
         assertFailsWith<ModelFileFormatException> { savedScanStore.loadScan("chair") }
 
         savedScanFile.writeText("hello world, not a model")
+        assertFailsWith<ModelFileFormatException> { savedScanStore.loadScan("chair") }
+    }
+
+    @Test
+    fun unknownPoseSourceIsRejectedEvenWhenTheChecksumMatches() {
+        val savedScanFile =
+            savedScanStore.saveScan("chair", SavedScan(colouredTriangleModel, sfmReconstructionReport, 0))
+        val fileBytes = savedScanFile.readBytes()
+        val reportAndChecksumByteCount = 1 + 4 + 4 + 4 + 4 + 4 + 8 + 4
+        val poseSourceByteOffset = fileBytes.size - reportAndChecksumByteCount
+        fileBytes[poseSourceByteOffset] = 200.toByte()
+        val bytesBeforeChecksum = fileBytes.size - 4
+        val recomputedChecksum = CRC32().apply { update(fileBytes, 0, bytesBeforeChecksum) }
+        ByteBuffer.wrap(fileBytes, bytesBeforeChecksum, 4).putInt(recomputedChecksum.value.toInt())
+        savedScanFile.writeBytes(fileBytes)
+
         assertFailsWith<ModelFileFormatException> { savedScanStore.loadScan("chair") }
     }
 
