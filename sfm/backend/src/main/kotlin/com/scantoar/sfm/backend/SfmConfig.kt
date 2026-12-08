@@ -1,35 +1,32 @@
 package com.scantoar.sfm.backend
 
-/** Tunable thresholds for the SfM back end. Defaults follow section 7 of the plan. */
+// tunable thresholds for the sfm back end, defaults from section 7 of the plan
 data class SfmConfig(
-    /** Initial pair must have median feature displacement above this, for parallax. */
+    // initial pair needs a median feature displacement above this, for parallax
     val minInitialDisplacementPx: Double = 20.0,
-    /** RANSAC threshold when re-estimating the essential matrix of the initial pair. */
+    // ransac threshold when re-estimating the initial pair's essential matrix
     val essentialThresholdPx: Double = 1.0,
     val essentialConfidence: Double = 0.999,
-    /** A point is kept only if it reprojects within this in every view that keeps it. */
+    // a point must reproject within this in every view it keeps
     val maxReprojectionPx: Double = 2.0,
-    /** Largest angle between any two viewing rays of a point must exceed this. */
+    // the widest angle between a point's viewing rays must reach this
     val minTriangulationAngleDeg: Double = 2.0,
-    /** Two-view initialisation fails below this many triangulated points. */
+    // two-view initialisation fails below this many points
     val minInitialPoints: Int = 30,
-    /** Initial pairs tried, best first, before SfM gives up. */
+    // initial pairs tried, best first, before sfm gives up
     val maxInitialPairAttempts: Int = 10,
     val pnpRansacThresholdPx: Double = 4.0,
     val pnpIterations: Int = 200,
     val pnpConfidence: Double = 0.99,
     val minPnpInliers: Int = 20,
-    /** Levenberg-Marquardt refinement of each new pose on its PnP inliers. */
+    // levenberg-marquardt refinement of each new pose
     val refinePnp: Boolean = true,
-    /** Rounds of alternating pose refinement and re-triangulation after registration; 0 disables. */
+    // rounds of pose refinement and re-triangulation after registration, 0 disables
     val refinementRounds: Int = 3,
-    /**
-     * Points closer than this to any observing camera are rejected once in the metric frame.
-     * Guards against degenerate triangulations at a shared camera centre (rotation-only capture).
-     */
+    // metric minimum depth; removes degenerate points at a shared camera centre
     val minDepthMetres: Double = 0.05,
-    /** Fall back to ARCore poses when fewer keyframes than this fraction register. */
+    // fall back to arcore poses below this registered fraction
     val minRegisteredFraction: Double = 0.6,
-    /** Fall back to ARCore poses when SfM and ARCore camera centres disagree by more than this. */
+    // fall back to arcore poses above this alignment rmse
     val maxAlignmentRmseMetres: Double = 0.03,
 )

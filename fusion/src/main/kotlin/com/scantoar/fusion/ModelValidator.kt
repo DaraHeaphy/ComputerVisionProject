@@ -3,9 +3,9 @@ package com.scantoar.fusion
 import com.scantoar.shared.ReconstructionException
 import com.scantoar.shared.ScannedModel
 
-/** Enforces the contract rules for a [ScannedModel] before it leaves the reconstruction. */
+// enforces the scanned model contract before a model leaves the reconstruction
 object ModelValidator {
-    /** @throws ReconstructionException describing the first violation found. */
+    // throws a reconstruction exception describing the first violation
     fun validate(model: ScannedModel) {
         val v = model.vertices
         fail(v.isEmpty()) { "Model is empty" }
@@ -24,6 +24,7 @@ object ModelValidator {
         }
     }
 
+    // throws with the message when the condition holds
     private inline fun fail(condition: Boolean, message: () -> String) {
         if (condition) throw ReconstructionException(message())
     }

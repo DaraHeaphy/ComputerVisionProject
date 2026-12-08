@@ -13,9 +13,9 @@ import com.scantoar.shared.ScanVolume
 import com.scantoar.shared.ScannedModel
 import java.util.concurrent.CancellationException
 
-/** Extra numbers for logging and the evaluation, beyond the shared [ReconstructionReport]. */
+// extra numbers for logging and evaluation beyond the shared report
 data class ReconstructionDiagnostics(
-    /** Why ARCore poses were used instead of SfM poses; null when SfM poses were kept. */
+    // why arcore poses were used, null when sfm poses were kept
     val fallbackReason: String?,
     val verifiedPairs: Int,
     val sparsePointsBeforeCrop: Int,
@@ -24,22 +24,15 @@ data class ReconstructionDiagnostics(
     val densePoints: Int,
     val depthKeyframesUsed: Int,
     val droppedDepthObservations: Long,
-    /** Wall-clock time per stage, in pipeline order. */
+    // wall-clock milliseconds per stage, in pipeline order
     val stageMillis: Map<String, Long>,
 )
 
+// a reconstruction result together with its diagnostics
 class DetailedReconstruction(val result: ReconstructionResult, val diagnostics: ReconstructionDiagnostics)
 
-/**
- * The team's [Reconstructor]: front-end matching, SfM back end with metric alignment or the
- * ARCore-pose fallback, model assembly in the scan volume, optional depth densification and
- * contract validation.
- *
- * OpenCV must be loaded before [reconstruct] is called (on Android, `OpenCVLoader.initLocal()`).
- * Interrupting the calling thread cancels between stages with a [CancellationException].
- *
- * @param depthFusion depth densification settings, or null to build the sparse model only.
- */
+// the team's reconstructor: matching, sfm, assembly, optional depth fusion and validation
+// opencv must be loaded first (OpenCVLoader.initLocal() on android); pass depthFusion = null for sparse only
 class SfmReconstructor(
     private val frontEnd: FrontEnd,
     private val sfmConfig: SfmConfig = SfmConfig(),
@@ -47,12 +40,14 @@ class SfmReconstructor(
     private val belowPlaneToleranceMetres: Double = 0.0,
 ) : Reconstructor {
 
+    // shared-contract entry point used by the app
     override fun reconstruct(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
         onProgress: (stage: String, fraction: Float) -> Unit,
     ): ReconstructionResult = reconstructDetailed(keyframes, volume, onProgress).result
 
+    // runs the pipeline and also returns diagnostics; unexpected errors become reconstruction exceptions
     fun reconstructDetailed(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
@@ -69,6 +64,7 @@ class SfmReconstructor(
         }
     }
 
+    // the pipeline itself, timed per stage
     private fun run(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
@@ -76,6 +72,8 @@ class SfmReconstructor(
     ): DetailedReconstruction {
         val start = System.nanoTime()
         val timings = LinkedHashMap<String, Long>()
+
+        // runs one stage, stopping first if the worker thread was interrupted
         fun <T> stage(name: String, block: () -> T): T {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Reconstruction cancelled")
             val t0 = System.nanoTime()
@@ -93,9 +91,7 @@ class SfmReconstructor(
             ModelAssembler(belowPlaneToleranceMetres).assemble(sparse, volume).also { onProgress(STAGE_ASSEMBLE, 1f) }
         }
         if (sparsePoints.size == 0) {
-            throw ReconstructionException(
-                "None of the ${sparse.points.size} reconstructed points lie inside the scan volume",
-            )
+            throw ReconstructionException("None of the ${sparse.points.size} reconstructed points lie inside the scan volume")
         }
 
         val dense = if (depthFusion != null && keyframes.any { it.depth != null }) {

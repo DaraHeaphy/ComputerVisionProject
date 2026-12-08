@@ -3,6 +3,7 @@ package com.scantoar.sfm.backend
 import com.scantoar.sfm.backend.math.Mat3
 import com.scantoar.sfm.backend.math.Rigid
 import com.scantoar.sfm.backend.math.Vec3
+import com.scantoar.shared.Intrinsics
 import org.opencv.calib3d.Calib3d
 import org.opencv.core.CvType
 import org.opencv.core.Mat
@@ -12,15 +13,10 @@ import org.opencv.core.MatOfPoint3f
 import org.opencv.core.Point
 import org.opencv.core.Point3
 
-/**
- * A cheap stand-in for bundle adjustment: alternately refines every registered pose with
- * Levenberg-Marquardt PnP against the current points, then re-triangulates every track from
- * all registered views. Each step lowers reprojection error with the other held fixed, which
- * spreads the drift accumulated during incremental registration across the whole trajectory.
- * Full bundle adjustment (joint optimisation) remains a stretch goal.
- */
+// cheap stand-in for bundle adjustment: alternately refines poses and re-triangulates points
 class AlternatingRefiner(private val config: SfmConfig) {
 
+    // runs the configured number of refinement rounds
     fun run(map: SparseMap, onProgress: (Float) -> Unit = {}) {
         for (round in 0 until config.refinementRounds) {
             onProgress(round.toFloat() / config.refinementRounds)
@@ -30,6 +26,7 @@ class AlternatingRefiner(private val config: SfmConfig) {
         onProgress(1f)
     }
 
+    // refines every registered pose against the current points
     private fun refinePoses(map: SparseMap) {
         for (k in map.keyframes.indices) {
             val pose = map.poses[k] ?: continue
@@ -49,14 +46,11 @@ class AlternatingRefiner(private val config: SfmConfig) {
         }
     }
 
-    private fun refinePose(
-        k: com.scantoar.shared.Intrinsics, pose: Rigid, obj: List<Point3>, img: List<Point>,
-    ): Rigid? {
+    // levenberg-marquardt pnp starting from the current pose
+    private fun refinePose(k: Intrinsics, pose: Rigid, obj: List<Point3>, img: List<Point>): Rigid? {
         val objMat = MatOfPoint3f(*obj.toTypedArray())
         val imgMat = MatOfPoint2f(*img.toTypedArray())
-        val cameraMatrix = Mat(3, 3, CvType.CV_64F).apply {
-            put(0, 0, k.fx.toDouble(), 0.0, k.cx.toDouble(), 0.0, k.fy.toDouble(), k.cy.toDouble(), 0.0, 0.0, 1.0)
-        }
+        val cameraMatrix = cameraMatrix(k)
         val dist = MatOfDouble()
         val rmat = Mat(3, 3, CvType.CV_64F).apply { put(0, 0, *pose.r.toRowMajor()) }
         val rvec = Mat()
@@ -70,11 +64,17 @@ class AlternatingRefiner(private val config: SfmConfig) {
             val refined = Rigid(Mat3(r), Vec3(t[0], t[1], t[2]))
             return if (refined.t.isFinite()) refined else null
         } finally {
-            objMat.release(); imgMat.release(); cameraMatrix.release(); dist.release()
-            rmat.release(); rvec.release(); tvec.release()
+            objMat.release()
+            imgMat.release()
+            cameraMatrix.release()
+            dist.release()
+            rmat.release()
+            rvec.release()
+            tvec.release()
         }
     }
 
+    // rebuilds every point from all of its registered views
     private fun retriangulate(map: SparseMap) {
         map.points.clear()
         for (track in map.tracks) {

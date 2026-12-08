@@ -17,7 +17,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Parameters of a synthetic scan: a textured box on a table, photographed from an arc of cameras. */
+// settings for a synthetic scan of a textured box on a table, seen from an arc of cameras
 data class SyntheticConfig(
     val keyframes: Int = 24,
     val arcDegrees: Double = 240.0,
@@ -38,16 +38,12 @@ data class SyntheticConfig(
     val depthWidth: Int = 80,
     val depthHeight: Int = 60,
     val depthNoiseMetres: Double = 0.0,
-    /** Fraction of depth pixels given wrong depth and low confidence; fusion must reject them. */
+    // share of depth pixels given wrong depth at low confidence, which fusion must reject
     val lowConfidenceFraction: Double = 0.05,
     val seed: Long = 7,
 )
 
-/**
- * A complete synthetic scan with ground truth. Track id `i` is world point `i`.
- * The world frame mimics ARCore (Y up, arbitrary origin); the box sits on a table at [planeY],
- * offset and rotated so that tests cannot pass by accident in an identity frame.
- */
+// a synthetic scan with ground truth; track id i is world point i
 class SyntheticScene(
     val config: SyntheticConfig,
     val keyframes: List<Keyframe>,
@@ -55,29 +51,34 @@ class SyntheticScene(
     val volume: ScanVolume,
     val worldFromObject: Rigid,
     val worldPoints: List<Vec3>,
-    /** RGB 0..255 per world point. */
+    // rgb 0..255 per world point
     val pointColors: List<IntArray>,
-    /** True for points on the box, false for points on the table. */
+    // true for box points, false for table points
     val onBox: List<Boolean>,
     val trueWorldFromCamera: List<Rigid>,
     val planeY: Double,
 ) {
+    // a front end that returns the scene's exact matches
     val frontEnd: FrontEnd get() = FrontEnd { pairs }
 
+    // the ground-truth cameras
     fun trueCameras(): List<PosedCamera> =
         keyframes.indices.map { PosedCamera(keyframes[it].intrinsics, trueWorldFromCamera[it].inverse()) }
 
     companion object {
+        // the box is offset and rotated so tests cannot pass by accident in an identity frame
         const val PLANE_Y = -1.2
         val OBJECT_ORIGIN = Vec3(0.4, PLANE_Y, -0.8)
         const val OBJECT_YAW_DEG = 25.0
         const val VOLUME_SIZE = 0.4f
         const val KEYFRAME_ID_OFFSET = 100
 
+        // builds a scene from the given settings
         fun build(config: SyntheticConfig = SyntheticConfig()): SyntheticScene = Builder(config).build()
     }
 }
 
+// generates points, cameras, images, depth and matches for one scene
 private class Builder(private val c: SyntheticConfig) {
     private val rng = Random(c.seed)
     private val worldFromObject = Rigid(
@@ -86,8 +87,10 @@ private class Builder(private val c: SyntheticConfig) {
     )
     private val half = c.boxSize / 2
 
+    // a surface point in the object frame with its normal and colour
     private class ScenePoint(val objectPos: Vec3, val objectNormal: Vec3, val rgb: IntArray, val onBox: Boolean)
 
+    // assembles the complete scene
     fun build(): SyntheticScene {
         val points = makePoints()
         val worldPoints = points.map { worldFromObject.apply(it.objectPos) }
@@ -97,7 +100,7 @@ private class Builder(private val c: SyntheticConfig) {
         )
         val worldFromCameras = makeCameraPoses()
 
-        // observations[k][pointIndex] = pixel, or absent
+        // observations[k] maps point index to its pixel in keyframe k
         val observations = worldFromCameras.map { worldFromCamera ->
             val cam = PosedCamera(intrinsics, worldFromCamera.inverse())
             val seen = HashMap<Int, Pixel>()
@@ -125,9 +128,9 @@ private class Builder(private val c: SyntheticConfig) {
         )
     }
 
+    // random points on five box faces plus a ring of table points
     private fun makePoints(): List<ScenePoint> {
         val faces = listOf(
-            // normal, base colour
             Vec3(0.0, 1.0, 0.0) to intArrayOf(220, 60, 50),
             Vec3(1.0, 0.0, 0.0) to intArrayOf(60, 200, 70),
             Vec3(-1.0, 0.0, 0.0) to intArrayOf(50, 80, 220),
@@ -157,12 +160,12 @@ private class Builder(private val c: SyntheticConfig) {
         return points
     }
 
+    // cameras on an arc looking at the box, or turning on the spot for rotation-only
     private fun makeCameraPoses(): List<Rigid> {
         val target = Vec3(0.0, 0.08, 0.0)
         return (0 until c.keyframes).map { k ->
             val f = if (c.keyframes == 1) 0.5 else k.toDouble() / (c.keyframes - 1)
             val (eye, look) = if (c.rotationOnly) {
-                // One position, camera only turns: no parallax.
                 Vec3(0.0, c.cameraHeight, c.radius) to Vec3((f - 0.5) * 0.12, 0.08, 0.0)
             } else {
                 val theta = Math.toRadians((f - 0.5) * c.arcDegrees)
@@ -172,7 +175,7 @@ private class Builder(private val c: SyntheticConfig) {
         }
     }
 
-    /** objectFromCamera with OpenCV axes: z towards the target, y down. */
+    // objectFromCamera with opencv axes: z towards the target, y down
     private fun lookAt(eye: Vec3, target: Vec3): Rigid {
         val z = (target - eye).normalized()
         val x = (z cross Vec3(0.0, 1.0, 0.0)).normalized()
@@ -180,11 +183,11 @@ private class Builder(private val c: SyntheticConfig) {
         return Rigid(Mat3.fromColumns(x, y, z), eye)
     }
 
+    // back-face test for box points, line-of-sight test through the box for table points
     private fun isVisible(p: ScenePoint, world: Vec3, cameraCentre: Vec3): Boolean {
         val normalWorld = worldFromObject.r * p.objectNormal
         if (normalWorld dot (cameraCentre - world) <= 0) return false
-        if (p.onBox) return true // convex box: back-face test is enough
-        // Table point: hidden if the line of sight passes through the box.
+        if (p.onBox) return true
         val objectFromWorld = worldFromObject.inverse()
         val o = objectFromWorld.apply(cameraCentre)
         val d = objectFromWorld.apply(world) - o
@@ -192,7 +195,7 @@ private class Builder(private val c: SyntheticConfig) {
         return hit >= 1.0 - 1e-6
     }
 
-    /** Smallest positive ray parameter where `o + t d` enters the box (object frame), or null. */
+    // smallest positive ray parameter where o + t*d enters the box, or null
     fun rayBox(o: Vec3, d: Vec3): Double? {
         var tMin = Double.NEGATIVE_INFINITY
         var tMax = Double.POSITIVE_INFINITY
@@ -215,18 +218,24 @@ private class Builder(private val c: SyntheticConfig) {
         return if (tMin > 1e-9) tMin else null
     }
 
+    // adds pixel noise, or replaces the pixel with a random outlier
     private fun perturb(px: Pixel): Pixel {
         if (c.outlierFraction > 0 && rng.nextDouble() < c.outlierFraction) {
             return Pixel(rng.nextDouble() * (c.width - 1), rng.nextDouble() * (c.height - 1))
         }
         if (c.pixelNoise <= 0) return px
-        fun clampU(u: Double) = u.coerceIn(0.0, c.width - 1.0)
-        fun clampV(v: Double) = v.coerceIn(0.0, c.height - 1.0)
-        return Pixel(clampU(px.u + rng.nextGaussian() * c.pixelNoise), clampV(px.v + rng.nextGaussian() * c.pixelNoise))
+        val u = (px.u + rng.nextGaussian() * c.pixelNoise).coerceIn(0.0, c.width - 1.0)
+        val v = (px.v + rng.nextGaussian() * c.pixelNoise).coerceIn(0.0, c.height - 1.0)
+        return Pixel(u, v)
     }
 
+    // keyframe with painted point colours, optional arcore pose noise and optional depth
     private fun makeKeyframe(
-        k: Int, intrinsics: Intrinsics, worldFromCamera: Rigid, seen: Map<Int, Pixel>, points: List<ScenePoint>,
+        k: Int,
+        intrinsics: Intrinsics,
+        worldFromCamera: Rigid,
+        seen: Map<Int, Pixel>,
+        points: List<ScenePoint>,
     ): Keyframe {
         val rgb = ByteArray(c.width * c.height * 3) { 128.toByte() }
         for ((i, px) in seen) {
@@ -240,10 +249,8 @@ private class Builder(private val c: SyntheticConfig) {
             (0.299 * r + 0.587 * g + 0.114 * b).roundToInt().toByte()
         }
         val arPose = if (c.arPoseNoiseMetres > 0) {
-            Rigid(
-                worldFromCamera.r,
-                worldFromCamera.t + Vec3(rng.nextGaussian(), rng.nextGaussian(), rng.nextGaussian()) * c.arPoseNoiseMetres,
-            )
+            val noise = Vec3(rng.nextGaussian(), rng.nextGaussian(), rng.nextGaussian()) * c.arPoseNoiseMetres
+            Rigid(worldFromCamera.r, worldFromCamera.t + noise)
         } else {
             worldFromCamera
         }
@@ -258,6 +265,7 @@ private class Builder(private val c: SyntheticConfig) {
         )
     }
 
+    // ray-cast depth image of the box and table at the depth resolution
     private fun makeDepth(worldFromCamera: Rigid): DepthFrame {
         val sx = c.depthWidth.toDouble() / c.width
         val sy = c.depthHeight.toDouble() / c.height
@@ -270,31 +278,34 @@ private class Builder(private val c: SyntheticConfig) {
         val originObj = objectFromWorld.apply(worldFromCamera.t)
         val depth = ShortArray(c.depthWidth * c.depthHeight)
         val conf = ByteArray(c.depthWidth * c.depthHeight)
-        for (v in 0 until c.depthHeight) for (u in 0 until c.depthWidth) {
-            // Ray with unit camera-z, so the ray parameter equals depth.
-            val dCam = Vec3((u - di.cx) / di.fx.toDouble(), (v - di.cy) / di.fy.toDouble(), 1.0)
-            val dObj = objectFromWorld.r * (worldFromCamera.r * dCam)
-            val tBox = rayBox(originObj, dObj)
-            val tPlane = if (dObj.y < -1e-9) -originObj.y / dObj.y else null
-            val (t, isBox) = when {
-                tBox != null && (tPlane == null || tBox <= tPlane) -> tBox to true
-                tPlane != null -> tPlane to false
-                else -> continue
+        for (v in 0 until c.depthHeight) {
+            for (u in 0 until c.depthWidth) {
+                // ray with unit camera z, so the ray parameter equals depth
+                val dCam = Vec3((u - di.cx) / di.fx.toDouble(), (v - di.cy) / di.fy.toDouble(), 1.0)
+                val dObj = objectFromWorld.r * (worldFromCamera.r * dCam)
+                val tBox = rayBox(originObj, dObj)
+                val tPlane = if (dObj.y < -1e-9) -originObj.y / dObj.y else null
+                val (t, isBox) = when {
+                    tBox != null && (tPlane == null || tBox <= tPlane) -> tBox to true
+                    tPlane != null -> tPlane to false
+                    else -> continue
+                }
+                if (t > 8.0) continue
+                val i = v * c.depthWidth + u
+                if (rng.nextDouble() < c.lowConfidenceFraction) {
+                    depth[i] = (t * 500).roundToInt().coerceIn(1, 65535).toShort()
+                    conf[i] = 40
+                    continue
+                }
+                val noisy = t + rng.nextGaussian() * c.depthNoiseMetres
+                depth[i] = (noisy * 1000).roundToInt().coerceIn(1, 65535).toShort()
+                conf[i] = (if (isBox) 255 else 220).toByte()
             }
-            if (t > 8.0) continue
-            val i = v * c.depthWidth + u
-            if (rng.nextDouble() < c.lowConfidenceFraction) {
-                depth[i] = (t * 500).roundToInt().coerceIn(1, 65535).toShort() // wrong depth
-                conf[i] = 40
-                continue
-            }
-            val noisy = t + rng.nextGaussian() * c.depthNoiseMetres
-            depth[i] = (noisy * 1000).roundToInt().coerceIn(1, 65535).toShort()
-            conf[i] = (if (isBox) 255 else 220).toByte()
         }
         return DepthFrame(depth, conf, di)
     }
 
+    // verified pairs between each keyframe and its next few neighbours
     private fun makePairs(observations: List<Map<Int, Pixel>>): List<VerifiedPair> {
         val pairs = ArrayList<VerifiedPair>()
         for (i in observations.indices) {
@@ -306,12 +317,17 @@ private class Builder(private val c: SyntheticConfig) {
                 common.forEachIndexed { k, id ->
                     val pa = observations[i].getValue(id)
                     val pb = observations[j].getValue(id)
-                    a[2 * k] = pa.u.toFloat(); a[2 * k + 1] = pa.v.toFloat()
-                    b[2 * k] = pb.u.toFloat(); b[2 * k + 1] = pb.v.toFloat()
+                    a[2 * k] = pa.u.toFloat()
+                    a[2 * k + 1] = pa.v.toFloat()
+                    b[2 * k] = pb.u.toFloat()
+                    b[2 * k + 1] = pb.v.toFloat()
                 }
                 pairs += VerifiedPair(
-                    SyntheticScene.KEYFRAME_ID_OFFSET + i, SyntheticScene.KEYFRAME_ID_OFFSET + j,
-                    a, b, common.toIntArray(),
+                    SyntheticScene.KEYFRAME_ID_OFFSET + i,
+                    SyntheticScene.KEYFRAME_ID_OFFSET + j,
+                    a,
+                    b,
+                    common.toIntArray(),
                 )
             }
         }

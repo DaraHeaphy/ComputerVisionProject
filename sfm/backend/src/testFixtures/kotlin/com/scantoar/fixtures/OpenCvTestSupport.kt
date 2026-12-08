@@ -1,9 +1,10 @@
 package com.scantoar.fixtures
 
-/** Loads the desktop OpenCV native library once per JVM. Call before any test that uses OpenCV. */
+// loads the desktop opencv native library once per jvm for tests
 object OpenCvTestSupport {
     private val loaded by lazy { nu.pattern.OpenCV.loadLocally(); true }
 
+    // call before any test that uses opencv
     fun load() {
         check(loaded)
     }

@@ -6,30 +6,27 @@ import com.scantoar.shared.PoseSource
 import com.scantoar.shared.ReconstructionException
 import com.scantoar.shared.VerifiedPair
 
-/**
- * Sparse reconstruction in the metric AR world frame.
- * [cameraFromWorld] is null for keyframes that were not registered.
- */
+// sparse reconstruction in the metric ar world; poses are null for unregistered keyframes
 class SparseReconstruction(
     val keyframes: List<Keyframe>,
     val cameraFromWorld: List<Rigid?>,
     val points: List<MapPoint>,
     val poseSource: PoseSource,
     val registeredKeyframes: Int,
-    /** RMSE between aligned SfM and ARCore camera centres; null when ARCore poses were used. */
+    // sfm vs arcore camera-centre rmse, null when arcore poses were used
     val alignmentRmseMetres: Double?,
-    /** Why the ARCore fallback was used, or null when SfM poses were kept. */
+    // why the arcore fallback was used, null when sfm poses were kept
     val fallbackReason: String?,
 ) {
-    /** Mean reprojection error over every view of every point, in pixels. */
+    // mean reprojection error over every view of every point, in pixels
     val meanReprojectionErrorPx: Double
         get() = points.flatMap { p -> p.views.mapNotNull { PointFilter.reprojectionError(p.position, it) } }
             .average().takeIf { it.isFinite() } ?: 0.0
 }
 
-/** Decision rule for abandoning SfM poses (plan section 7, step 5). */
+// decides when to abandon sfm poses (plan section 7, step 5)
 object FallbackPolicy {
-    /** Returns the reason to fall back, or null to keep the SfM result. */
+    // the reason to fall back, or null to keep the sfm result
     fun reason(registered: Int, total: Int, alignmentRmse: Double?, config: SfmConfig): String? = when {
         registered.toDouble() / total < config.minRegisteredFraction ->
             "$registered of $total keyframes registered, below the required %.0f%%".format(config.minRegisteredFraction * 100)
@@ -40,13 +37,10 @@ object FallbackPolicy {
     }
 }
 
-/**
- * SfM back end: two-view initialisation, incremental registration, metric alignment to the
- * ARCore trajectory, and the known-pose fallback. OpenCV must be loaded by the caller.
- */
+// sfm back end: initialisation, registration, refinement, metric alignment and fallback
 class SfmBackend(private val config: SfmConfig = SfmConfig()) {
 
-    /** @throws ReconstructionException when neither SfM nor the fallback yields any point. */
+    // reconstructs sparse points and poses; opencv must already be loaded
     fun reconstruct(
         keyframes: List<Keyframe>,
         pairs: List<VerifiedPair>,
@@ -59,8 +53,11 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         val sfm = runSfm(keyframes, tracks, pairs, onProgress)
         val registered = sfm?.registeredCount ?: 0
         val alignment = sfm?.let { align(it) }
-        val reason = if (sfm == null) "two-view initialisation failed"
-        else FallbackPolicy.reason(registered, keyframes.size, alignment?.second, config)
+        val reason = if (sfm == null) {
+            "two-view initialisation failed"
+        } else {
+            FallbackPolicy.reason(registered, keyframes.size, alignment?.second, config)
+        }
 
         onProgress(STAGE_ALIGN, 1f)
         if (reason == null) {
@@ -77,12 +74,15 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         return knownPoses(keyframes, tracks, reason ?: "no SfM point passed the metric depth check", onProgress)
     }
 
-    /** Metric-frame guard: every observing camera must see the point at least [SfmConfig.minDepthMetres] away. */
+    // true when every observing camera sees the point at least the minimum depth away
     private fun farEnoughFromCameras(p: MapPoint): Boolean =
         p.views.all { it.camera.toCamera(p.position).z >= config.minDepthMetres }
 
+    // initialisation, registration and refinement; null if initialisation fails
     private fun runSfm(
-        keyframes: List<Keyframe>, tracks: List<Track>, pairs: List<VerifiedPair>,
+        keyframes: List<Keyframe>,
+        tracks: List<Track>,
+        pairs: List<VerifiedPair>,
         onProgress: (String, Float) -> Unit,
     ): SparseMap? {
         onProgress(STAGE_INIT, 0f)
@@ -94,7 +94,7 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         return map
     }
 
-    /** Similarity from the SfM frame to the ARCore world, fitted on registered camera centres. */
+    // similarity from the sfm frame to the arcore world, fitted on camera centres
     private fun align(map: SparseMap): Pair<Similarity, Double>? {
         val registered = map.keyframes.indices.filter { map.isRegistered(it) }
         val src = registered.map { map.camera(it).centre }
@@ -103,9 +103,12 @@ class SfmBackend(private val config: SfmConfig = SfmConfig()) {
         return sim to Umeyama.rmse(sim, src, dst)
     }
 
-    /** Fallback: triangulate every track directly with ARCore poses. */
+    // fallback: triangulates every track directly with arcore poses
     private fun knownPoses(
-        keyframes: List<Keyframe>, tracks: List<Track>, reason: String, onProgress: (String, Float) -> Unit,
+        keyframes: List<Keyframe>,
+        tracks: List<Track>,
+        reason: String,
+        onProgress: (String, Float) -> Unit,
     ): SparseReconstruction {
         val poses = keyframes.map { Rigid.fromColumnMajor(it.arWorldFromCamera).inverse() }
         val cameras = keyframes.indices.map { PosedCamera(keyframes[it].intrinsics, poses[it]) }
