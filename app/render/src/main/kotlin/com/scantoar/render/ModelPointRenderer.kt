@@ -7,6 +7,7 @@ import com.scantoar.shared.ScannedModel
 /**
  * Draws a [ScannedModel] as round coloured points, hidden correctly behind each other.
  * Every function must be called on the GL thread, after [createGlResources].
+ * Draw the model before [ScanVolumeWireframeRenderer] so the box edges behind the model are hidden.
  */
 class ModelPointRenderer {
     private var shaderProgram = 0
@@ -44,9 +45,16 @@ class ModelPointRenderer {
         pointCountOnGpu = 0
     }
 
-    /** Copies the model to the GPU only when it is a different model object from the one already there. */
+    /**
+     * Copies the model to the GPU only when it is a different model object from the one already there.
+     * Triangle indices are ignored: every vertex is drawn as a point.
+     */
     fun uploadModelIfChanged(model: ScannedModel?) {
         if (model === modelCurrentlyOnGpu) return
+        if (model != null) {
+            require(model.vertices.size % 3 == 0) { "Vertices must be xyz triples" }
+            require(model.colors.size == model.vertices.size) { "Colours must have one rgb triple per vertex" }
+        }
         modelCurrentlyOnGpu = model
         if (model == null) {
             pointCountOnGpu = 0
@@ -69,11 +77,9 @@ class ModelPointRenderer {
         bindFloatBufferToAttribute(vertexPositionBufferId, vertexPositionAttribute, floatsPerVertex = 3)
         bindFloatBufferToAttribute(vertexColourBufferId, vertexColourAttribute, floatsPerVertex = 3)
 
-        // Depth testing is switched off again afterwards so the camera background, drawn next frame, is unaffected.
-        Gl.glEnable(Gl.GL_DEPTH_TEST)
-        Gl.glDepthMask(true)
-        Gl.glDrawArrays(Gl.GL_POINTS, 0, pointCountOnGpu)
-        Gl.glDisable(Gl.GL_DEPTH_TEST)
+        drawWithDepthTestThenRestorePreviousDepthState(writeDepth = true) {
+            Gl.glDrawArrays(Gl.GL_POINTS, 0, pointCountOnGpu)
+        }
 
         Gl.glDisableVertexAttribArray(vertexPositionAttribute)
         Gl.glDisableVertexAttribArray(vertexColourAttribute)

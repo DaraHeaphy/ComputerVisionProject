@@ -25,7 +25,10 @@ class ModelTwistAndPinchGestures(context: Context) {
 
     val isShownAtMeasuredSize: Boolean get() = uniformScaleFactor == 1f
 
+    // Pinch steps are multiplied into this unsnapped value; snapping it directly would undo every small step near 1.
+    private var accumulatedPinchScaleFactor = 1f
     private var angleBetweenTwoFingersAtLastEventRadians: Float? = null
+    private var currentTouchSequenceHadTwoFingers = false
 
     private val pinchScaleDetector = ScaleGestureDetector(
         context,
@@ -37,25 +40,32 @@ class ModelTwistAndPinchGestures(context: Context) {
         },
     )
 
-    /** Returns true when the event belongs to a two-finger gesture, so the caller must not treat it as a tap. */
+    /**
+     * Returns true for every event of a touch sequence in which a second finger has touched, up to and including
+     * the last finger lifting, so the caller must not treat any of them as a tap.
+     */
     fun handleTouchEventAndReportIfTwoFingerGesture(touchEvent: MotionEvent): Boolean {
         pinchScaleDetector.onTouchEvent(touchEvent)
-        if (touchEvent.pointerCount < 2) {
-            angleBetweenTwoFingersAtLastEventRadians = null
-            return false
-        }
+        if (touchEvent.actionMasked == MotionEvent.ACTION_DOWN) currentTouchSequenceHadTwoFingers = false
+        if (touchEvent.pointerCount >= 2) currentTouchSequenceHadTwoFingers = true
+
         when (touchEvent.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> angleBetweenTwoFingersAtLastEventRadians =
                 measureAngleBetweenFirstTwoFingersRadians(touchEvent)
 
-            MotionEvent.ACTION_MOVE -> applyTwistSinceLastEvent(measureAngleBetweenFirstTwoFingersRadians(touchEvent))
-            MotionEvent.ACTION_POINTER_UP -> angleBetweenTwoFingersAtLastEventRadians = null
+            MotionEvent.ACTION_MOVE -> if (touchEvent.pointerCount >= 2) {
+                applyTwistSinceLastEvent(measureAngleBetweenFirstTwoFingersRadians(touchEvent))
+            }
+
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                angleBetweenTwoFingersAtLastEventRadians = null
         }
-        return true
+        return currentTouchSequenceHadTwoFingers
     }
 
     fun resetToMeasuredSizeAndOriginalRotation() {
         yawRotationAboutVerticalAxisRadians = 0f
+        accumulatedPinchScaleFactor = 1f
         uniformScaleFactor = 1f
     }
 
@@ -76,11 +86,11 @@ class ModelTwistAndPinchGestures(context: Context) {
     private val anchorFromModelMatrixScratch = FloatArray(16)
 
     private fun applyPinchScaleFactorSnappingToMeasuredSize(pinchScaleFactorSinceLastEvent: Float) {
-        val unsnappedScaleFactor = (uniformScaleFactor * pinchScaleFactorSinceLastEvent).coerceIn(
+        accumulatedPinchScaleFactor = (accumulatedPinchScaleFactor * pinchScaleFactorSinceLastEvent).coerceIn(
             MINIMUM_UNIFORM_SCALE_FACTOR, MAXIMUM_UNIFORM_SCALE_FACTOR
         )
-        val isCloseToMeasuredSize = abs(unsnappedScaleFactor - 1f) < SNAP_TO_MEASURED_SIZE_TOLERANCE
-        uniformScaleFactor = if (isCloseToMeasuredSize) 1f else unsnappedScaleFactor
+        val isCloseToMeasuredSize = abs(accumulatedPinchScaleFactor - 1f) < SNAP_TO_MEASURED_SIZE_TOLERANCE
+        uniformScaleFactor = if (isCloseToMeasuredSize) 1f else accumulatedPinchScaleFactor
     }
 
     private fun applyTwistSinceLastEvent(angleBetweenTwoFingersNowRadians: Float) {

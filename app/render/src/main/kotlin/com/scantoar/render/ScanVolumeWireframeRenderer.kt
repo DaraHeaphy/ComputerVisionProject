@@ -7,7 +7,8 @@ import com.google.ar.core.TrackingState
 /**
  * Draws the scan volume as the 12 edges of a box: cyan while it can still be adjusted, green once
  * locked for scanning. A unit box is uploaded once and stretched to the chosen size every frame.
- * Every function must be called on the GL thread, after [createGlResources].
+ * Every function must be called on the GL thread, after [createGlResources], and after
+ * [ModelPointRenderer.drawModel] in the same frame so the model's depth is already there.
  */
 class ScanVolumeWireframeRenderer {
     private var shaderProgram = 0
@@ -67,11 +68,9 @@ class ScanVolumeWireframeRenderer {
         Gl.glEnableVertexAttribArray(vertexPositionAttribute)
 
         // Lines are hidden behind the model but never write depth, so they cannot hide it.
-        Gl.glEnable(Gl.GL_DEPTH_TEST)
-        Gl.glDepthMask(false)
-        Gl.glDrawArrays(Gl.GL_LINES, 0, unitBoxEdgeEndpoints.size / 3)
-        Gl.glDepthMask(true)
-        Gl.glDisable(Gl.GL_DEPTH_TEST)
+        drawWithDepthTestThenRestorePreviousDepthState(writeDepth = false) {
+            Gl.glDrawArrays(Gl.GL_LINES, 0, unitBoxEdgeEndpoints.size / 3)
+        }
 
         Gl.glDisableVertexAttribArray(vertexPositionAttribute)
         Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, 0)

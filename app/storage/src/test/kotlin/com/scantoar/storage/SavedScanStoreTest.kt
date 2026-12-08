@@ -7,6 +7,7 @@ import com.scantoar.shared.ScannedModel
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -26,6 +27,11 @@ class SavedScanStoreTest {
     private val savedScansDirectory: File = Files.createTempDirectory("saved-scans").toFile()
     private val savedScanStore = SavedScanStore(savedScansDirectory)
 
+    @AfterTest
+    fun deleteTemporaryDirectory() {
+        savedScansDirectory.deleteRecursively()
+    }
+
     @Test
     fun savedScanLoadsBackExactlyAfterCreatingANewStore() {
         val reconstructionResult = ReconstructionResult(colouredTriangleModel, sfmReconstructionReport)
@@ -44,7 +50,8 @@ class SavedScanStoreTest {
     @Test
     fun scanWithoutReportOrAlignmentErrorLoadsBackWithThoseStillMissing() {
         val pointsOnlyModel = ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors)
-        val arCorePoseReport = sfmReconstructionReport.copy(poseSource = PoseSource.ARCORE, arAlignmentRmseMetres = null)
+        val arCorePoseReport =
+            sfmReconstructionReport.copy(poseSource = PoseSource.ARCORE, arAlignmentRmseMetres = null)
         savedScanStore.saveScan("no report", SavedScan(pointsOnlyModel, null, 0))
         savedScanStore.saveScan("arcore poses", SavedScan(pointsOnlyModel, arCorePoseReport, 0))
 
@@ -56,15 +63,39 @@ class SavedScanStoreTest {
     }
 
     @Test
-    fun listingShowsSafeNamesNewestFirstAndDeletingRemovesTheScan() {
+    fun listingShowsNamesExactlyAsSavedNewestFirstAndDeletingRemovesTheScan() {
         savedScanStore.saveScan("shoe scan #1", SavedScan(colouredTriangleModel, null, 0))
         savedScanStore.saveScan("mug", SavedScan(colouredTriangleModel, null, 0))
-        File(savedScansDirectory, "shoe_scan__1${SavedScanStore.SAVED_SCAN_FILE_EXTENSION}").setLastModified(1_000)
+        val shoeScanFile = savedScansDirectory.listFiles()!!.single { file -> !file.name.startsWith("mug") }
+        shoeScanFile.setLastModified(1_000)
 
-        assertEquals(listOf("mug", "shoe_scan__1"), savedScanStore.listSavedScansNewestFirst().map { it.scanName })
+        assertEquals(listOf("mug", "shoe scan #1"), savedScanStore.listSavedScansNewestFirst().map { it.scanName })
         assertTrue(savedScanStore.deleteScan("mug"))
         assertFalse(savedScanStore.deleteScan("mug"))
-        assertEquals(listOf("shoe_scan__1"), savedScanStore.listSavedScansNewestFirst().map { it.scanName })
+        assertEquals(listOf("shoe scan #1"), savedScanStore.listSavedScansNewestFirst().map { it.scanName })
+    }
+
+    @Test
+    fun namesDifferingOnlyInPunctuationOrPathCharactersKeepSeparateScans() {
+        val scanNames = listOf("shoe scan", "shoe_scan", "shoe.scan", "../shoe scan", "café")
+        for ((scanIndex, scanName) in scanNames.withIndex()) {
+            savedScanStore.saveScan(scanName, SavedScan(colouredTriangleModel, null, scanIndex.toLong()))
+        }
+
+        assertEquals(scanNames.toSet(), savedScanStore.listSavedScansNewestFirst().map { it.scanName }.toSet())
+        for ((scanIndex, scanName) in scanNames.withIndex()) {
+            assertEquals(scanIndex.toLong(), savedScanStore.loadScan(scanName).createdAtEpochMilliseconds)
+        }
+        assertEquals(scanNames.size, savedScansDirectory.listFiles()!!.size)
+    }
+
+    @Test
+    fun savingAgainUnderTheSameNameReplacesTheScan() {
+        savedScanStore.saveScan("chair", SavedScan(colouredTriangleModel, null, 1))
+        savedScanStore.saveScan("chair", SavedScan(colouredTriangleModel, null, 2))
+
+        assertEquals(2, savedScanStore.loadScan("chair").createdAtEpochMilliseconds)
+        assertEquals(listOf("chair"), savedScanStore.listSavedScansNewestFirst().map { it.scanName })
     }
 
     @Test
@@ -92,17 +123,26 @@ class SavedScanStoreTest {
     @Test
     fun modelsBreakingTheContractAreRefusedAndNothingIsWritten() {
         val modelWithNotANumber = ScannedModel(floatArrayOf(Float.NaN, 0f, 0f), floatArrayOf(0f, 0f, 0f))
-        val modelWithIndexPastLastVertex = ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors, intArrayOf(0, 1, 3))
+        val modelWithIndexPastLastVertex =
+            ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors, intArrayOf(0, 1, 3))
         val modelWithColourAboveOne = ScannedModel(floatArrayOf(0f, 0f, 0f), floatArrayOf(2f, 0f, 0f))
         val emptyModel = ScannedModel(FloatArray(0), FloatArray(0))
         val modelWithEmptyTriangleList =
             ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors, indices = IntArray(0))
         val invalidModels = listOf(
-            modelWithNotANumber, modelWithIndexPastLastVertex, modelWithColourAboveOne, emptyModel, modelWithEmptyTriangleList,
+            modelWithNotANumber,
+            modelWithIndexPastLastVertex,
+            modelWithColourAboveOne,
+            emptyModel,
+            modelWithEmptyTriangleList,
         )
 
         for (invalidModel in invalidModels) {
-            assertFailsWith<IllegalArgumentException> { savedScanStore.saveScan("invalid", SavedScan(invalidModel, null, 0)) }
+            assertFailsWith<IllegalArgumentException> {
+                savedScanStore.saveScan(
+                    "invalid", SavedScan(invalidModel, null, 0)
+                )
+            }
         }
         assertEquals(emptyList(), savedScanStore.listSavedScansNewestFirst())
     }

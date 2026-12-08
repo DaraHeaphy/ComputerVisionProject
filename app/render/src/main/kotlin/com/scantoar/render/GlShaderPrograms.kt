@@ -42,3 +42,17 @@ internal fun copyIntoNativeOrderFloatBuffer(floatValues: FloatArray): FloatBuffe
     nativeFloatBuffer.rewind()
     return nativeFloatBuffer
 }
+
+/** Runs [drawCalls] with depth testing on and the given depth writing, then puts both settings back as they were. */
+internal inline fun drawWithDepthTestThenRestorePreviousDepthState(writeDepth: Boolean, drawCalls: () -> Unit) {
+    val depthTestWasEnabled = Gl.glIsEnabled(Gl.GL_DEPTH_TEST)
+    val previousDepthWriteMask = BooleanArray(1)
+    Gl.glGetBooleanv(Gl.GL_DEPTH_WRITEMASK, previousDepthWriteMask, 0)
+
+    Gl.glEnable(Gl.GL_DEPTH_TEST)
+    Gl.glDepthMask(writeDepth)
+    drawCalls()
+
+    Gl.glDepthMask(previousDepthWriteMask[0])
+    if (!depthTestWasEnabled) Gl.glDisable(Gl.GL_DEPTH_TEST)
+}

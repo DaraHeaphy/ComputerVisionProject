@@ -60,9 +60,11 @@ object MatchImageWriter {
         val sideBySideImage = drawMatchedPixelsSideBySide(
             keyframeA, matchedPixelCoordinatesInA, keyframeB, matchedPixelCoordinatesInB, drawEveryNthMatch,
         )
-        val savedSuccessfully = Imgcodecs.imwrite(outputImagePath, sideBySideImage)
-        sideBySideImage.release()
-        return savedSuccessfully
+        try {
+            return Imgcodecs.imwrite(outputImagePath, sideBySideImage)
+        } finally {
+            sideBySideImage.release()
+        }
     }
 
     fun drawMatchedPixelsSideBySide(
@@ -73,13 +75,19 @@ object MatchImageWriter {
         drawEveryNthMatch: Int = 4,
     ): Mat {
         require(matchedPixelCoordinatesInA.size == matchedPixelCoordinatesInB.size) { "Both images need one pixel per match" }
+        require(drawEveryNthMatch >= 1) { "drawEveryNthMatch must be at least 1" }
 
         val commonHeight = maxOf(keyframeA.intrinsics.height, keyframeB.intrinsics.height)
         val imageAInBgrOrder = convertKeyframeToBgrMatPaddedToHeight(keyframeA, commonHeight)
         val imageBInBgrOrder = convertKeyframeToBgrMatPaddedToHeight(keyframeB, commonHeight)
         val sideBySideImage = Mat()
-        Core.hconcat(listOf(imageAInBgrOrder, imageBInBgrOrder), sideBySideImage)
-        val horizontalOffsetOfImageB = imageAInBgrOrder.cols().toDouble()
+        try {
+            Core.hconcat(listOf(imageAInBgrOrder, imageBInBgrOrder), sideBySideImage)
+        } finally {
+            imageAInBgrOrder.release()
+            imageBInBgrOrder.release()
+        }
+        val horizontalOffsetOfImageB = keyframeA.intrinsics.width.toDouble()
 
         val matchCount = matchedPixelCoordinatesInA.size / 2
         for (matchIndex in 0 until matchCount step drawEveryNthMatch) {
@@ -126,8 +134,6 @@ object MatchImageWriter {
             CAPTION_COLOUR_WHITE,
             2,
         )
-        imageAInBgrOrder.release()
-        imageBInBgrOrder.release()
         return sideBySideImage
     }
 

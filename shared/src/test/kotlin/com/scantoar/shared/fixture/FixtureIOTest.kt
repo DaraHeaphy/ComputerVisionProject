@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.random.Random
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -46,8 +47,16 @@ class FixtureIOTest {
         )
     }
 
+    private val temporaryDirectoriesToDelete = ArrayList<File>()
+
+    @AfterTest
+    fun deleteTemporaryDirectories() = temporaryDirectoriesToDelete.forEach { directory -> directory.deleteRecursively() }
+
+    private fun createTemporaryDirectory(prefix: String): File =
+        Files.createTempDirectory(prefix).toFile().also { directory -> temporaryDirectoriesToDelete += directory }
+
     private fun createTemporaryFixtureDirectoryWithExpectedData(): File {
-        val temporaryFixtureDirectory = Files.createTempDirectory("fixture").toFile()
+        val temporaryFixtureDirectory = createTemporaryDirectory("fixture")
         writeFixtureDirectoryInReadmeFormat(temporaryFixtureDirectory, expectedKeyframes, expectedScanVolume)
         return temporaryFixtureDirectory
     }
@@ -78,7 +87,7 @@ class FixtureIOTest {
 
     @Test
     fun readFixtureFromDirectoryAcceptsTheFixturesReadmeExample() {
-        val readmeExampleDirectory = Files.createTempDirectory("example").toFile()
+        val readmeExampleDirectory = createTemporaryDirectory("example")
         File(readmeExampleDirectory, "index.json").writeText(
             """
             {"version": 1,
@@ -97,7 +106,7 @@ class FixtureIOTest {
     }
 
     @Test
-    fun readFixtureFromDirectoryRejectsUnsupportedVersionPathEscapeAndWrongFileSize() {
+    fun readFixtureFromDirectoryRejectsUnsupportedVersionPathEscapeMalformedJsonAndWrongFileSize() {
         val fixtureDirectory = createTemporaryFixtureDirectoryWithExpectedData()
         val indexFile = File(fixtureDirectory, "index.json")
         val originalIndexText = indexFile.readText()
@@ -106,6 +115,12 @@ class FixtureIOTest {
         assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
 
         indexFile.writeText(originalIndexText.replace("\"0-gray.bin\"", "\"../0-gray.bin\""))
+        assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
+
+        indexFile.writeText(originalIndexText.replace("\"timestampNs\"", "\"misspelledTimestampNs\""))
+        assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
+
+        indexFile.writeText(originalIndexText.dropLast(10))
         assertFailsWith<IOException> { FixtureIO.readFixtureFromDirectory(fixtureDirectory) }
 
         indexFile.writeText(originalIndexText)

@@ -15,9 +15,12 @@ import kotlin.math.sin
 /**
  * The box the user places around the object before scanning. Its bottom centre sits on the
  * tapped surface; in its own frame x and z run from -size/2 to +size/2 and y from 0 to size.
- * Placement runs on the GL thread; resizing may come from the UI thread.
+ * Placement runs on the GL thread; resizing and removing may come from the UI thread, so changes to the anchor
+ * are serialised to stop a remove and a place from racing and leaving an anchor that is never detached.
  */
 class ScanVolumeController {
+    private val anchorChangeLock = Any()
+
     @Volatile
     var scanVolumeAnchor: Anchor? = null
         private set
@@ -47,8 +50,11 @@ class ScanVolumeController {
         // Quaternion (x, y, z, w) for a rotation by angle a about the Y axis: (0, sin(a/2), 0, cos(a/2)).
         val rotationAboutWorldY = floatArrayOf(0f, sin(yawFacingCameraRadians / 2), 0f, cos(yawFacingCameraRadians / 2))
 
-        scanVolumeAnchor?.detach()
-        scanVolumeAnchor = arSession.createAnchor(Pose(tappedPointInWorld, rotationAboutWorldY))
+        synchronized(anchorChangeLock) {
+            if (isLockedForScanning) return false
+            scanVolumeAnchor?.detach()
+            scanVolumeAnchor = arSession.createAnchor(Pose(tappedPointInWorld, rotationAboutWorldY))
+        }
         return true
     }
 
@@ -62,9 +68,11 @@ class ScanVolumeController {
     }
 
     fun removeScanVolume() {
-        if (isLockedForScanning) return
-        scanVolumeAnchor?.detach()
-        scanVolumeAnchor = null
+        synchronized(anchorChangeLock) {
+            if (isLockedForScanning) return
+            scanVolumeAnchor?.detach()
+            scanVolumeAnchor = null
+        }
     }
 
     /** Null when no box is placed or ARCore is not currently tracking its anchor. */

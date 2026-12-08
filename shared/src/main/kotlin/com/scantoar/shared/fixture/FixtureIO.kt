@@ -5,6 +5,7 @@ import com.scantoar.shared.Intrinsics
 import com.scantoar.shared.Keyframe
 import com.scantoar.shared.ScanVolume
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -28,7 +29,17 @@ object FixtureIO {
         val scanVolume: ScanVolume,
     )
 
-    fun readFixtureFromDirectory(fixtureDirectory: File): LoadedFixture {
+    /** @throws IOException for a missing, malformed or inconsistent fixture, including bad JSON. */
+    fun readFixtureFromDirectory(fixtureDirectory: File): LoadedFixture =
+        try {
+            readFixtureFromDirectoryAllowingJsonExceptions(fixtureDirectory)
+        } catch (malformedIndexJson: JSONException) {
+            throw IOException(
+                "Malformed $INDEX_FILE_NAME in $fixtureDirectory: ${malformedIndexJson.message}", malformedIndexJson,
+            )
+        }
+
+    private fun readFixtureFromDirectoryAllowingJsonExceptions(fixtureDirectory: File): LoadedFixture {
         val indexFile = File(fixtureDirectory, INDEX_FILE_NAME)
         if (!indexFile.isFile) throw IOException("No $INDEX_FILE_NAME in $fixtureDirectory")
         val indexJson = JSONObject(indexFile.readText(Charsets.UTF_8))

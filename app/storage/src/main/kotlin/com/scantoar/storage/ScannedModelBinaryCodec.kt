@@ -4,12 +4,9 @@ import com.scantoar.shared.PoseSource
 import com.scantoar.shared.ReconstructionReport
 import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.ScannedModel
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.io.EOFException
+import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.CRC32
 
 class ModelFileFormatException(message: String) : Exception(message)
@@ -19,12 +16,15 @@ class SavedScan(
     val reconstructionReport: ReconstructionReport?,
     val createdAtEpochMilliseconds: Long,
 ) {
-    constructor(reconstructionResult: ReconstructionResult, createdAtEpochMilliseconds: Long) :
-        this(reconstructionResult.model, reconstructionResult.report, createdAtEpochMilliseconds)
+    constructor(reconstructionResult: ReconstructionResult, createdAtEpochMilliseconds: Long) : this(
+        reconstructionResult.model,
+        reconstructionResult.report,
+        createdAtEpochMilliseconds
+    )
 }
 
 /**
- * Binary layout, version 1 (DataOutputStream, so big-endian):
+ * Binary layout, version 1, big-endian:
  *   "S2AR" | short version | short optionalSectionFlags | long createdAt | int vertexCount | int triangleIndexCount
  *   float[3n] vertices | float[3n] colours | [float[3n] normals] | [int[] triangle indices] | [report]
  *   int CRC32 of every preceding byte
@@ -37,6 +37,7 @@ object ScannedModelBinaryCodec {
     private val FILE_SIGNATURE_BYTES = "S2AR".toByteArray(Charsets.US_ASCII)
     private const val HEADER_BYTE_COUNT = 4 + 2 + 2 + 8 + 4 + 4
     private const val CHECKSUM_BYTE_COUNT = 4
+    private const val RECONSTRUCTION_REPORT_BYTE_COUNT = 1 + 4 + 4 + 4 + 4 + 4 + 8
 
     private const val HAS_TRIANGLE_INDICES_FLAG = 1
     private const val HAS_NORMALS_FLAG = 2
@@ -54,38 +55,40 @@ object ScannedModelBinaryCodec {
         if (vertexNormals != null) optionalSectionFlags = optionalSectionFlags or HAS_NORMALS_FLAG
         if (reconstructionReport != null) optionalSectionFlags = optionalSectionFlags or HAS_RECONSTRUCTION_REPORT_FLAG
 
-        val fileBytes = ByteArrayOutputStream()
-        val fileWriter = DataOutputStream(fileBytes)
-        fileWriter.write(FILE_SIGNATURE_BYTES)
-        fileWriter.writeShort(CURRENT_FILE_FORMAT_VERSION)
-        fileWriter.writeShort(optionalSectionFlags)
-        fileWriter.writeLong(savedScan.createdAtEpochMilliseconds)
-        fileWriter.writeInt(model.vertices.size / 3)
-        fileWriter.writeInt(triangleIndices?.size ?: 0)
-        for (coordinate in model.vertices) fileWriter.writeFloat(coordinate)
-        for (colourChannel in model.colors) fileWriter.writeFloat(colourChannel)
-        if (vertexNormals != null) for (normalComponent in vertexNormals) fileWriter.writeFloat(normalComponent)
-        if (triangleIndices != null) for (vertexIndex in triangleIndices) fileWriter.writeInt(vertexIndex)
-        if (reconstructionReport != null) writeReconstructionReport(fileWriter, reconstructionReport)
-        fileWriter.flush()
+        val contentByteCount =
+            HEADER_BYTE_COUNT + Float.SIZE_BYTES * (model.vertices.size + model.colors.size + (vertexNormals?.size
+                ?: 0)) + Int.SIZE_BYTES * (triangleIndices?.size
+                ?: 0) + (if (reconstructionReport != null) RECONSTRUCTION_REPORT_BYTE_COUNT else 0)
+        val fileBuffer = ByteBuffer.allocate(contentByteCount + CHECKSUM_BYTE_COUNT).order(ByteOrder.BIG_ENDIAN)
+
+        fileBuffer.put(FILE_SIGNATURE_BYTES)
+        fileBuffer.putShort(CURRENT_FILE_FORMAT_VERSION.toShort())
+        fileBuffer.putShort(optionalSectionFlags.toShort())
+        fileBuffer.putLong(savedScan.createdAtEpochMilliseconds)
+        fileBuffer.putInt(model.vertices.size / 3)
+        fileBuffer.putInt(triangleIndices?.size ?: 0)
+        putFloatsInBulk(fileBuffer, model.vertices)
+        putFloatsInBulk(fileBuffer, model.colors)
+        if (vertexNormals != null) putFloatsInBulk(fileBuffer, vertexNormals)
+        if (triangleIndices != null) putIntsInBulk(fileBuffer, triangleIndices)
+        if (reconstructionReport != null) writeReconstructionReport(fileBuffer, reconstructionReport)
 
         val checksumOfPrecedingBytes = CRC32()
-        checksumOfPrecedingBytes.update(fileBytes.toByteArray())
-        fileWriter.writeInt(checksumOfPrecedingBytes.value.toInt())
-        fileWriter.flush()
-        return fileBytes.toByteArray()
+        checksumOfPrecedingBytes.update(fileBuffer.array(), 0, contentByteCount)
+        fileBuffer.putInt(checksumOfPrecedingBytes.value.toInt())
+        return fileBuffer.array()
     }
 
     /** @throws ModelFileFormatException for foreign, corrupted, truncated, oversized or invalid files. */
     fun decodeSavedScanFromBytes(fileBytes: ByteArray): SavedScan {
         val bytesBeforeChecksum = verifySignatureAndChecksumThenReturnContentLength(fileBytes)
-        val fileReader = DataInputStream(ByteArrayInputStream(fileBytes, 0, bytesBeforeChecksum))
+        val fileReader = ByteBuffer.wrap(fileBytes, 0, bytesBeforeChecksum).order(ByteOrder.BIG_ENDIAN)
         try {
             val fileHeader = readAndValidateFileHeader(fileReader)
             val savedScan = readModelAndReportAfterHeader(fileReader, fileHeader)
-            if (fileReader.available() != 0) throw ModelFileFormatException("Unexpected data after the model")
+            if (fileReader.hasRemaining()) throw ModelFileFormatException("Unexpected data after the model")
             return savedScan
-        } catch (endOfFileReachedEarly: EOFException) {
+        } catch (endOfFileReachedEarly: BufferUnderflowException) {
             throw ModelFileFormatException("Truncated model file")
         } catch (contractViolation: IllegalArgumentException) {
             throw ModelFileFormatException(contractViolation.message ?: "Invalid model")
@@ -118,17 +121,17 @@ object ScannedModelBinaryCodec {
         return bytesBeforeChecksum
     }
 
-    private fun readAndValidateFileHeader(fileReader: DataInputStream): SavedScanFileHeader {
-        fileReader.skipBytes(FILE_SIGNATURE_BYTES.size)
-        val fileFormatVersion = fileReader.readUnsignedShort()
+    private fun readAndValidateFileHeader(fileReader: ByteBuffer): SavedScanFileHeader {
+        fileReader.position(fileReader.position() + FILE_SIGNATURE_BYTES.size)
+        val fileFormatVersion = fileReader.short.toInt() and 0xFFFF
         if (fileFormatVersion != CURRENT_FILE_FORMAT_VERSION) {
             throw ModelFileFormatException("Unsupported model file version $fileFormatVersion")
         }
-        val optionalSectionFlags = fileReader.readUnsignedShort()
+        val optionalSectionFlags = fileReader.short.toInt() and 0xFFFF
         val fileHeader = SavedScanFileHeader(
-            createdAtEpochMilliseconds = fileReader.readLong(),
-            vertexCount = fileReader.readInt(),
-            triangleIndexCount = fileReader.readInt(),
+            createdAtEpochMilliseconds = fileReader.long,
+            vertexCount = fileReader.int,
+            triangleIndexCount = fileReader.int,
             hasTriangleIndices = optionalSectionFlags and HAS_TRIANGLE_INDICES_FLAG != 0,
             hasNormals = optionalSectionFlags and HAS_NORMALS_FLAG != 0,
             hasReconstructionReport = optionalSectionFlags and HAS_RECONSTRUCTION_REPORT_FLAG != 0,
@@ -145,20 +148,47 @@ object ScannedModelBinaryCodec {
         return fileHeader
     }
 
-    private fun readModelAndReportAfterHeader(fileReader: DataInputStream, fileHeader: SavedScanFileHeader): SavedScan {
+    private fun readModelAndReportAfterHeader(fileReader: ByteBuffer, fileHeader: SavedScanFileHeader): SavedScan {
         val floatsPerVertexAttribute = 3 * fileHeader.vertexCount
-        val vertices = FloatArray(floatsPerVertexAttribute) { fileReader.readFloat() }
-        val colours = FloatArray(floatsPerVertexAttribute) { fileReader.readFloat() }
-        val normals =
-            if (fileHeader.hasNormals) FloatArray(floatsPerVertexAttribute) { fileReader.readFloat() } else null
+        val vertices = getFloatsInBulk(fileReader, floatsPerVertexAttribute)
+        val colours = getFloatsInBulk(fileReader, floatsPerVertexAttribute)
+        val normals = if (fileHeader.hasNormals) getFloatsInBulk(fileReader, floatsPerVertexAttribute) else null
         val triangleIndices =
-            if (fileHeader.hasTriangleIndices) IntArray(fileHeader.triangleIndexCount) { fileReader.readInt() } else null
+            if (fileHeader.hasTriangleIndices) getIntsInBulk(fileReader, fileHeader.triangleIndexCount) else null
         val reconstructionReport =
             if (fileHeader.hasReconstructionReport) readReconstructionReport(fileReader) else null
 
         val model = ScannedModel(vertices, colours, triangleIndices, normals)
         validateModelAgainstContract(model)
         return SavedScan(model, reconstructionReport, fileHeader.createdAtEpochMilliseconds)
+    }
+
+    // Bulk copies through a typed view are far faster than one call per value; the view does not move the
+    // parent buffer's position, so it is advanced by hand.
+    private fun putFloatsInBulk(fileBuffer: ByteBuffer, floatValues: FloatArray) {
+        fileBuffer.asFloatBuffer().put(floatValues)
+        fileBuffer.position(fileBuffer.position() + floatValues.size * Float.SIZE_BYTES)
+    }
+
+    private fun putIntsInBulk(fileBuffer: ByteBuffer, intValues: IntArray) {
+        fileBuffer.asIntBuffer().put(intValues)
+        fileBuffer.position(fileBuffer.position() + intValues.size * Int.SIZE_BYTES)
+    }
+
+    private fun getFloatsInBulk(fileReader: ByteBuffer, floatCount: Int): FloatArray {
+        if (fileReader.remaining() < floatCount.toLong() * Float.SIZE_BYTES) throw BufferUnderflowException()
+        val floatValues = FloatArray(floatCount)
+        fileReader.asFloatBuffer().get(floatValues)
+        fileReader.position(fileReader.position() + floatCount * Float.SIZE_BYTES)
+        return floatValues
+    }
+
+    private fun getIntsInBulk(fileReader: ByteBuffer, intCount: Int): IntArray {
+        if (fileReader.remaining() < intCount.toLong() * Int.SIZE_BYTES) throw BufferUnderflowException()
+        val intValues = IntArray(intCount)
+        fileReader.asIntBuffer().get(intValues)
+        fileReader.position(fileReader.position() + intCount * Int.SIZE_BYTES)
+        return intValues
     }
 
     /** The model rules from the team contract. Throws IllegalArgumentException naming the broken rule. */
@@ -185,28 +215,28 @@ object ScannedModelBinaryCodec {
     }
 
     // A float cannot hold null, so a missing alignment error is stored as NaN.
-    private fun writeReconstructionReport(fileWriter: DataOutputStream, reconstructionReport: ReconstructionReport) {
-        fileWriter.writeByte(reconstructionReport.poseSource.ordinal)
-        fileWriter.writeInt(reconstructionReport.registeredKeyframes)
-        fileWriter.writeInt(reconstructionReport.totalKeyframes)
-        fileWriter.writeInt(reconstructionReport.sparsePoints)
-        fileWriter.writeFloat(reconstructionReport.meanReprojectionErrorPx)
-        fileWriter.writeFloat(reconstructionReport.arAlignmentRmseMetres ?: Float.NaN)
-        fileWriter.writeLong(reconstructionReport.processingMs)
+    private fun writeReconstructionReport(fileBuffer: ByteBuffer, reconstructionReport: ReconstructionReport) {
+        fileBuffer.put(reconstructionReport.poseSource.ordinal.toByte())
+        fileBuffer.putInt(reconstructionReport.registeredKeyframes)
+        fileBuffer.putInt(reconstructionReport.totalKeyframes)
+        fileBuffer.putInt(reconstructionReport.sparsePoints)
+        fileBuffer.putFloat(reconstructionReport.meanReprojectionErrorPx)
+        fileBuffer.putFloat(reconstructionReport.arAlignmentRmseMetres ?: Float.NaN)
+        fileBuffer.putLong(reconstructionReport.processingMs)
     }
 
-    private fun readReconstructionReport(fileReader: DataInputStream): ReconstructionReport {
-        val poseSourceOrdinal = fileReader.readUnsignedByte()
+    private fun readReconstructionReport(fileReader: ByteBuffer): ReconstructionReport {
+        val poseSourceOrdinal = fileReader.get().toInt() and 0xFF
         val poseSource = PoseSource.entries.getOrNull(poseSourceOrdinal)
             ?: throw ModelFileFormatException("Unknown pose source $poseSourceOrdinal")
         return ReconstructionReport(
             poseSource = poseSource,
-            registeredKeyframes = fileReader.readInt(),
-            totalKeyframes = fileReader.readInt(),
-            sparsePoints = fileReader.readInt(),
-            meanReprojectionErrorPx = fileReader.readFloat(),
-            arAlignmentRmseMetres = fileReader.readFloat().takeUnless { storedValue -> storedValue.isNaN() },
-            processingMs = fileReader.readLong(),
+            registeredKeyframes = fileReader.int,
+            totalKeyframes = fileReader.int,
+            sparsePoints = fileReader.int,
+            meanReprojectionErrorPx = fileReader.float,
+            arAlignmentRmseMetres = fileReader.float.takeUnless { storedValue -> storedValue.isNaN() },
+            processingMs = fileReader.long,
         )
     }
 }

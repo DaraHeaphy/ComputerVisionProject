@@ -23,6 +23,7 @@ object PhotoKeyframeLoader {
         0f, 0f, 0f, 1f,
     )
     private const val ONE_SECOND_IN_NANOSECONDS = 1_000_000_000L
+    private const val DIGITS_TO_PAD_NUMBERS_TO = 20
 
     fun loadPhotosAsKeyframesSortedByFileName(
         photoDirectory: File,
@@ -30,8 +31,9 @@ object PhotoKeyframeLoader {
         focalLengthAsFractionOfLongerSide: Float = 0.75f, // close to a phone main camera
     ): List<Keyframe> {
         val photoFilesSortedByName =
-            photoDirectory.listFiles { file -> file.extension.lowercase() in SUPPORTED_PHOTO_EXTENSIONS }
-                ?.sortedBy { file -> file.name } ?: throw IOException("Cannot list $photoDirectory")
+            photoDirectory.listFiles { file -> file.isFile && file.extension.lowercase() in SUPPORTED_PHOTO_EXTENSIONS }
+                ?.sortedBy { file -> padNumbersSoTheySortByValue(file.name) }
+                ?: throw IOException("Cannot list $photoDirectory")
         if (photoFilesSortedByName.isEmpty()) throw IOException("No photos in $photoDirectory")
 
         val keyframes = ArrayList<Keyframe>()
@@ -50,21 +52,30 @@ object PhotoKeyframeLoader {
         focalLengthAsFractionOfLongerSide: Float,
     ): Keyframe {
         val photoInBgrOrder = Imgcodecs.imread(photoFile.absolutePath, Imgcodecs.IMREAD_COLOR)
-        if (photoInBgrOrder.empty()) throw IOException("Cannot decode ${photoFile.name}")
-        val resizedPhotoInBgrOrder = shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels)
-        val imageWidth = resizedPhotoInBgrOrder.cols()
-        val imageHeight = resizedPhotoInBgrOrder.rows()
+        val matsToRelease = arrayListOf(photoInBgrOrder)
+        val imageWidth: Int
+        val imageHeight: Int
+        val rgbPlaneBytes: ByteArray
+        val grayPlaneBytes: ByteArray
+        try {
+            if (photoInBgrOrder.empty()) throw IOException("Cannot decode ${photoFile.name}")
+            val resizedPhotoInBgrOrder = shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels)
+            matsToRelease += resizedPhotoInBgrOrder
+            imageWidth = resizedPhotoInBgrOrder.cols()
+            imageHeight = resizedPhotoInBgrOrder.rows()
 
-        val photoInRgbOrder = Mat()
-        Imgproc.cvtColor(resizedPhotoInBgrOrder, photoInRgbOrder, Imgproc.COLOR_BGR2RGB)
-        val grayPhoto = Mat()
-        Imgproc.cvtColor(resizedPhotoInBgrOrder, grayPhoto, Imgproc.COLOR_BGR2GRAY)
+            val photoInRgbOrder = Mat().also { matsToRelease += it }
+            Imgproc.cvtColor(resizedPhotoInBgrOrder, photoInRgbOrder, Imgproc.COLOR_BGR2RGB)
+            val grayPhoto = Mat().also { matsToRelease += it }
+            Imgproc.cvtColor(resizedPhotoInBgrOrder, grayPhoto, Imgproc.COLOR_BGR2GRAY)
 
-        val rgbPlaneBytes = ByteArray(imageWidth * imageHeight * 3)
-        photoInRgbOrder.get(0, 0, rgbPlaneBytes)
-        val grayPlaneBytes = ByteArray(imageWidth * imageHeight)
-        grayPhoto.get(0, 0, grayPlaneBytes)
-        listOf(photoInBgrOrder, resizedPhotoInBgrOrder, photoInRgbOrder, grayPhoto).distinct().forEach { it.release() }
+            rgbPlaneBytes = ByteArray(imageWidth * imageHeight * 3)
+            photoInRgbOrder.get(0, 0, rgbPlaneBytes)
+            grayPlaneBytes = ByteArray(imageWidth * imageHeight)
+            grayPhoto.get(0, 0, grayPlaneBytes)
+        } finally {
+            matsToRelease.distinct().forEach { mat -> mat.release() }
+        }
 
         val guessedFocalLengthPixels = focalLengthAsFractionOfLongerSide * maxOf(imageWidth, imageHeight)
         return Keyframe(
@@ -83,6 +94,9 @@ object PhotoKeyframeLoader {
             arWorldFromCamera = IDENTITY_POSE_COLUMN_MAJOR.copyOf(),
         )
     }
+
+    private fun padNumbersSoTheySortByValue(fileName: String): String =
+        fileName.replace(Regex("\\d+")) { digitRun -> digitRun.value.padStart(DIGITS_TO_PAD_NUMBERS_TO, '0') }
 
     private fun shrinkSoLongerSideIsAtMost(image: Mat, maximumLongerSidePixels: Int): Mat {
         val scaleFactor = maximumLongerSidePixels.toDouble() / maxOf(image.cols(), image.rows())

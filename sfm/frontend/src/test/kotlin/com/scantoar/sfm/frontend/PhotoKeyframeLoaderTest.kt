@@ -11,12 +11,12 @@ class PhotoKeyframeLoaderTest {
     fun loadOpenCvNativeLibrary() = nu.pattern.OpenCV.loadLocally()
 
     @Test
-    fun photosLoadInFileNameOrderShrunkToMaximumSizeWithGuessedIntrinsics() {
+    fun photosLoadInNumericFileNameOrderShrunkToMaximumSizeWithGuessedIntrinsics() {
         val photoDirectory = Files.createTempDirectory("photos").toFile()
         val largeLandscapePhoto = SyntheticTestImages.createRandomShapesTextureInBgrOrder(2560, 1440)
         val smallPortraitPhoto = SyntheticTestImages.createRandomShapesTextureInBgrOrder(480, 640)
-        Imgcodecs.imwrite(photoDirectory.resolve("b_second.png").path, largeLandscapePhoto)
-        Imgcodecs.imwrite(photoDirectory.resolve("a_first.png").path, smallPortraitPhoto)
+        Imgcodecs.imwrite(photoDirectory.resolve("photo10_second.png").path, largeLandscapePhoto)
+        Imgcodecs.imwrite(photoDirectory.resolve("photo2_first.png").path, smallPortraitPhoto)
         photoDirectory.resolve("notes.txt").writeText("not a photo")
 
         val loadedKeyframes = PhotoKeyframeLoader.loadPhotosAsKeyframesSortedByFileName(
@@ -37,5 +37,6 @@ class PhotoKeyframeLoaderTest {
 
         largeLandscapePhoto.release()
         smallPortraitPhoto.release()
+        photoDirectory.deleteRecursively()
     }
 }

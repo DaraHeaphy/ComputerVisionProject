@@ -27,12 +27,12 @@ class KeypointTrackBuilder {
                 .add(observation)
         }
 
-        val groupsInDeterministicOrder = observationsByGroupRepresentative.values.sortedWith(
-            compareBy(
-                { observationsInGroup -> observationsInGroup.minOf { it.keyframeId } },
-                { observationsInGroup -> observationsInGroup.minOf { it.keypointIndex } },
-            ),
-        )
+        val keyframeThenKeypointOrder = compareBy<KeypointObservation>({ it.keyframeId }, { it.keypointIndex })
+        val groupsInDeterministicOrder = observationsByGroupRepresentative.values.sortedWith { groupA, groupB ->
+            keyframeThenKeypointOrder.compare(
+                groupA.minWith(keyframeThenKeypointOrder), groupB.minWith(keyframeThenKeypointOrder),
+            )
+        }
 
         val trackIdByObservation = HashMap<KeypointObservation, Int>()
         var nextTrackId = 0
@@ -51,7 +51,6 @@ class KeypointTrackBuilder {
         return seenInAtLeastTwoKeyframes && neverTwiceInOneKeyframe
     }
 
-    // Path compression: every visited observation is re-pointed straight at the representative.
     private fun findGroupRepresentative(observation: KeypointObservation): KeypointObservation {
         val parentObservation = parentObservationInUnionFind.getOrPut(observation) { observation }
         if (parentObservation == observation) return observation

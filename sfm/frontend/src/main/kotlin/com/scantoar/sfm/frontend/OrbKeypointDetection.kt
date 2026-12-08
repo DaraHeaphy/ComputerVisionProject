@@ -34,19 +34,23 @@ class OrbKeypointDetector(parameters: FrontEndParameters = FrontEndParameters())
         val searchWholeImageMask = Mat()
         val detectedKeypointsMat = MatOfKeyPoint()
         val orbDescriptors = Mat()
-
-        orbDetector.detectAndCompute(grayImage, searchWholeImageMask, detectedKeypointsMat, orbDescriptors)
+        try {
+            orbDetector.detectAndCompute(grayImage, searchWholeImageMask, detectedKeypointsMat, orbDescriptors)
+        } catch (detectionFailure: RuntimeException) {
+            orbDescriptors.release()
+            throw detectionFailure
+        } finally {
+            grayImage.release()
+            searchWholeImageMask.release()
+        }
 
         val detectedKeypoints = detectedKeypointsMat.toArray()
+        detectedKeypointsMat.release()
         val keypointPixelCoordinates = FloatArray(detectedKeypoints.size * 2)
         for ((keypointIndex, keypoint) in detectedKeypoints.withIndex()) {
             keypointPixelCoordinates[2 * keypointIndex] = keypoint.pt.x.toFloat()
             keypointPixelCoordinates[2 * keypointIndex + 1] = keypoint.pt.y.toFloat()
         }
-
-        grayImage.release()
-        searchWholeImageMask.release()
-        detectedKeypointsMat.release()
         return DetectedKeypoints(keyframe.id, keypointPixelCoordinates, orbDescriptors)
     }
 }

@@ -45,36 +45,38 @@ class EssentialMatrixVerifier(private val parameters: FrontEndParameters = Front
         val averageFocalLengthPixels =
             (cameraIntrinsicsOfImageA.fx + cameraIntrinsicsOfImageA.fy + cameraIntrinsicsOfImageB.fx + cameraIntrinsicsOfImageB.fy) / 4.0
         val ransacMaximumErrorInNormalisedUnits = parameters.ransacMaximumEpipolarErrorPixels / averageFocalLengthPixels
-
         val inlierFlagPerMatch = Mat()
-        val essentialMatrix = Calib3d.findEssentialMat(
-            normalisedPointsInImageA,
-            normalisedPointsInImageB,
-            identityCameraMatrix,
-            Calib3d.RANSAC,
-            parameters.ransacConfidence,
-            ransacMaximumErrorInNormalisedUnits,
-            parameters.ransacMaximumIterations,
-            inlierFlagPerMatch,
-        )
+        var essentialMatrix: Mat? = null
 
         val matchesConsistentWithCameraMotion = ArrayList<KeypointMatch>()
-        if (!essentialMatrix.empty() && !inlierFlagPerMatch.empty()) {
-            val inlierFlags = ByteArray(keypointMatches.size)
-            inlierFlagPerMatch.get(0, 0, inlierFlags)
-            for ((matchIndex, match) in keypointMatches.withIndex()) {
-                val matchIsInlier = inlierFlags[matchIndex].toInt() != 0
-                if (matchIsInlier) matchesConsistentWithCameraMotion += match
+        try {
+            essentialMatrix = Calib3d.findEssentialMat(
+                normalisedPointsInImageA,
+                normalisedPointsInImageB,
+                identityCameraMatrix,
+                Calib3d.RANSAC,
+                parameters.ransacConfidence,
+                ransacMaximumErrorInNormalisedUnits,
+                parameters.ransacMaximumIterations,
+                inlierFlagPerMatch,
+            )
+            if (!essentialMatrix.empty() && !inlierFlagPerMatch.empty()) {
+                val inlierFlags = ByteArray(keypointMatches.size)
+                inlierFlagPerMatch.get(0, 0, inlierFlags)
+                for ((matchIndex, match) in keypointMatches.withIndex()) {
+                    val matchIsInlier = inlierFlags[matchIndex].toInt() != 0
+                    if (matchIsInlier) matchesConsistentWithCameraMotion += match
+                }
             }
+        } finally {
+            listOfNotNull(
+                normalisedPointsInImageA,
+                normalisedPointsInImageB,
+                identityCameraMatrix,
+                inlierFlagPerMatch,
+                essentialMatrix,
+            ).forEach { nativeMat -> nativeMat.release() }
         }
-
-        listOf(
-            normalisedPointsInImageA,
-            normalisedPointsInImageB,
-            identityCameraMatrix,
-            inlierFlagPerMatch,
-            essentialMatrix
-        ).forEach { nativeMat -> nativeMat.release() }
 
         val pairHasEnoughVerifiedMatches =
             matchesConsistentWithCameraMotion.size >= parameters.minimumVerifiedMatchesToAcceptPair
