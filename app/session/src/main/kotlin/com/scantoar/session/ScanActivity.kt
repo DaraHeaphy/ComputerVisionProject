@@ -28,6 +28,7 @@ import com.google.ar.core.exceptions.FatalException
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableException
 import com.scantoar.R
+import com.scantoar.capture.CapturedScan
 import com.scantoar.capture.KeyframeScanCapture
 import com.scantoar.capture.KeyframeScanProgress
 import kotlin.math.roundToInt
@@ -35,6 +36,7 @@ import org.opencv.android.OpenCVLoader
 
 class ScanActivity : Activity() {
     private lateinit var arCoreSessionController: ArSessionController
+    private lateinit var scanFixtureRecorder: ScanFixtureRecorder
     private lateinit var arCoreCameraRenderer: ArCameraRenderer
     private lateinit var cameraPreviewSurface: GLSurfaceView
     private lateinit var cameraStatusTextView: TextView
@@ -42,6 +44,7 @@ class ScanActivity : Activity() {
     private lateinit var scanVolumeInstructionsTextView: TextView
     private lateinit var scanProgressTextView: TextView
     private lateinit var scanCaptureActionButton: Button
+    private lateinit var retryFixtureSaveButton: Button
 
     private val keyframeScanCapture = KeyframeScanCapture()
     private val scanVolumePlacement = ScanVolumePlacement()
@@ -57,11 +60,13 @@ class ScanActivity : Activity() {
     private var isAwaitingScanVolumePlacement = false
     private var latestScanProgressFromGlThread: KeyframeScanProgress? = null
     private var isAwaitingScanCommandResult = false
+    private var scanFixtureSaveStatus: ScanFixtureSaveStatus? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hasRequestedCameraPermission = savedInstanceState?.getBoolean(CAMERA_PERMISSION_REQUESTED_STATE_KEY) == true
         arCoreSessionController = ArSessionController(this)
+        scanFixtureRecorder = ScanFixtureRecorder(applicationContext)
         cameraPreviewSurface = GLSurfaceView(this)
         arCoreCameraRenderer = ArCameraRenderer(
             sessionController = arCoreSessionController,
@@ -91,6 +96,7 @@ class ScanActivity : Activity() {
 
     override fun onDestroy() {
         arCoreSessionController.close()
+        scanFixtureRecorder.closeAfterQueuedWrites()
         super.onDestroy()
     }
 
@@ -268,6 +274,7 @@ class ScanActivity : Activity() {
 
     private fun queueStartOrFinishScan() {
         if (!isCameraPreviewResumed || isAwaitingScanCommandResult) return
+        if (scanFixtureSaveStatus == ScanFixtureSaveStatus.Saving) return
         val shouldFinishCurrentScan = latestScanProgressFromGlThread?.isCapturing == true
         if (!shouldFinishCurrentScan && (!canStartScan() || isAwaitingScanVolumePlacement)) return
 
@@ -292,8 +299,41 @@ class ScanActivity : Activity() {
     }
 
     private fun applyScanCaptureProgressToControls(scanCaptureProgress: KeyframeScanProgress) {
-        latestScanProgressFromGlThread = scanCaptureProgress
+        if (scanCaptureProgress.isCapturing && latestScanProgressFromGlThread?.isCapturing != true) {
+            scanFixtureSaveStatus = null
+        }
+
+        val completedScan = scanCaptureProgress.newlyCompletedScan
+        if (completedScan == null) {
+            latestScanProgressFromGlThread = scanCaptureProgress
+            updateScanCaptureControls()
+        } else {
+            latestScanProgressFromGlThread = scanCaptureProgress.copy(newlyCompletedScan = null)
+            saveCompletedScanFixture(completedScan)
+        }
+    }
+
+    private fun saveCompletedScanFixture(completedScan: CapturedScan) {
+        if (isDestroyed) return
+        scanFixtureSaveStatus = ScanFixtureSaveStatus.Saving
         updateScanCaptureControls()
+        scanFixtureRecorder.saveFixture(completedScan) { savedFixtureResult ->
+            if (isDestroyed) return@saveFixture
+            scanFixtureSaveStatus = savedFixtureResult.fold(
+                onSuccess = { fixtureDirectory -> ScanFixtureSaveStatus.Saved(fixtureDirectory.name) },
+                onFailure = { writeFailure ->
+                    Log.w(TAG, "Could not save scan fixture", writeFailure)
+                    ScanFixtureSaveStatus.Failed(completedScan)
+                },
+            )
+            updateScanCaptureControls()
+        }
+    }
+
+    private fun retrySavingCompletedScanFixture() {
+        if (isAwaitingScanCommandResult) return
+        val failedSave = scanFixtureSaveStatus as? ScanFixtureSaveStatus.Failed ?: return
+        saveCompletedScanFixture(failedSave.completedScan)
     }
 
     private fun updateScanCaptureControls() {
@@ -301,13 +341,17 @@ class ScanActivity : Activity() {
         updateScanVolumeInstructions(isScanCapturing = scanCaptureProgress?.isCapturing == true)
         updateScanCaptureActionButton(scanCaptureProgress)
         updateScanProgressText(scanCaptureProgress)
+        retryFixtureSaveButton.visibility =
+            if (scanFixtureSaveStatus is ScanFixtureSaveStatus.Failed) View.VISIBLE else View.GONE
+        retryFixtureSaveButton.isEnabled = !isAwaitingScanCommandResult
     }
 
     private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
         val shouldShowScanCaptureAction = isCameraPreviewResumed && (canStartScan() || isScanCapturing)
         scanCaptureActionButton.visibility = if (shouldShowScanCaptureAction) View.VISIBLE else View.GONE
-        scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement
+        scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement &&
+            scanFixtureSaveStatus != ScanFixtureSaveStatus.Saving
         scanCaptureActionButton.setText(
             when {
                 isScanCapturing -> R.string.finish_scan
@@ -339,18 +383,28 @@ class ScanActivity : Activity() {
     }
 
     private fun updateScanProgressText(scanCaptureProgress: KeyframeScanProgress?) {
-        if (!isCameraPreviewResumed || scanCaptureProgress == null) {
+        if (scanCaptureProgress == null || (!isCameraPreviewResumed && scanCaptureProgress.isCapturing)) {
             scanProgressTextView.visibility = View.GONE
             return
         }
 
-        val scanProgressMessageResourceId = if (scanCaptureProgress.isCapturing) {
-            R.string.scan_capture_progress
+        scanProgressTextView.text = if (scanCaptureProgress.isCapturing) {
+            getString(R.string.scan_capture_progress, scanCaptureProgress.capturedKeyframeCount)
         } else {
-            R.string.scan_capture_finished
+            completedScanStatusText(scanCaptureProgress.capturedKeyframeCount)
         }
-        scanProgressTextView.text = getString(scanProgressMessageResourceId, scanCaptureProgress.capturedKeyframeCount)
         scanProgressTextView.visibility = View.VISIBLE
+    }
+
+    private fun completedScanStatusText(capturedKeyframeCount: Int): String {
+        val captureSummary = getString(R.string.scan_capture_finished, capturedKeyframeCount)
+        val fixtureSummary = when (val fixtureSaveStatus = scanFixtureSaveStatus) {
+            ScanFixtureSaveStatus.Saving -> getString(R.string.saving_scan_fixture)
+            is ScanFixtureSaveStatus.Saved -> getString(R.string.scan_fixture_saved, fixtureSaveStatus.directoryName)
+            is ScanFixtureSaveStatus.Failed -> getString(R.string.scan_fixture_save_failed)
+            null -> getString(R.string.scan_fixture_no_keyframes)
+        }
+        return "$captureSummary\n$fixtureSummary"
     }
 
     private fun pauseCameraPreviewAfterCameraLoss(cameraUnavailableException: CameraNotAvailableException) {
@@ -413,6 +467,11 @@ class ScanActivity : Activity() {
             visibility = View.GONE
             setOnClickListener { queueStartOrFinishScan() }
         }
+        retryFixtureSaveButton = Button(this).apply {
+            setText(R.string.retry_scan_fixture_save)
+            visibility = View.GONE
+            setOnClickListener { retrySavingCompletedScanFixture() }
+        }
         val statusPanelPaddingPixels = (16 * resources.displayMetrics.density).roundToInt()
         val cameraStatusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -427,12 +486,19 @@ class ScanActivity : Activity() {
             addView(cameraStatusActionButton)
             addView(scanVolumeInstructionsTextView)
             addView(scanProgressTextView)
+            addView(retryFixtureSaveButton)
             addView(scanCaptureActionButton)
         }
         return FrameLayout(this).apply {
             addView(cameraPreviewSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(cameraStatusPanel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         }
+    }
+
+    private sealed interface ScanFixtureSaveStatus {
+        data object Saving : ScanFixtureSaveStatus
+        data class Saved(val directoryName: String) : ScanFixtureSaveStatus
+        data class Failed(val completedScan: CapturedScan) : ScanFixtureSaveStatus
     }
 
     private companion object {

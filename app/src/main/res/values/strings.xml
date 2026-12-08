@@ -22,4 +22,9 @@
     <string name="start_new_scan">Start new scan</string>
     <string name="scan_capture_progress">Keyframes: %1$d\nMove sideways around the object.</string>
     <string name="scan_capture_finished">Scan finished. Keyframes: %1$d</string>
+    <string name="saving_scan_fixture">Saving scan fixture…</string>
+    <string name="scan_fixture_saved">Fixture saved: %1$s</string>
+    <string name="scan_fixture_save_failed">Could not save the fixture.</string>
+    <string name="scan_fixture_no_keyframes">Move around the object to capture keyframes before finishing.</string>
+    <string name="retry_scan_fixture_save">Retry save</string>
 </resources>
