@@ -4,44 +4,49 @@ import android.app.Activity
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Session
 
-internal class ArSessionController(private val activity: Activity) {
-    private var session: Session? = null
-    private var installationRequested = false
+internal class ArSessionController(private val scanActivity: Activity) {
+    private var ownedArCoreSession: Session? = null
+    private var hasRequestedArCoreInstallation = false
 
     @Volatile
     var runningSession: Session? = null
         private set
 
+    /** Returns false when installation was requested and the activity must wait for the installer to return. */
     fun resume(): Boolean {
         if (runningSession != null) return true
 
-        val sessionToResume = session ?: createSession() ?: return false
-        sessionToResume.resume()
-        runningSession = sessionToResume
+        val arCoreSessionToResume = ownedArCoreSession
+            ?: requestArCoreInstallationOrCreateSession()
+            ?: return false
+        arCoreSessionToResume.resume()
+        runningSession = arCoreSessionToResume
         return true
     }
 
-    private fun createSession(): Session? {
-        val installStatus = ArCoreApk.getInstance().requestInstall(activity, !installationRequested)
-        if (installStatus == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
-            installationRequested = true
+    private fun requestArCoreInstallationOrCreateSession(): Session? {
+        val shouldPromptForArCoreInstallation = !hasRequestedArCoreInstallation
+        val arCoreInstallStatus = ArCoreApk.getInstance()
+            .requestInstall(scanActivity, shouldPromptForArCoreInstallation)
+        if (arCoreInstallStatus == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+            hasRequestedArCoreInstallation = true
             return null
         }
 
-        return Session(activity).also { session = it }
+        return Session(scanActivity).also { newArCoreSession -> ownedArCoreSession = newArCoreSession }
     }
 
     fun pause() {
-        val sessionToPause = runningSession ?: return
+        val arCoreSessionToPause = runningSession ?: return
         runningSession = null
-        sessionToPause.pause()
+        arCoreSessionToPause.pause()
     }
 
     fun close() {
         pause()
-        val sessionToClose = session ?: return
-        session = null
+        val arCoreSessionToClose = ownedArCoreSession ?: return
+        ownedArCoreSession = null
         // ARCore can take several seconds to release native session resources.
-        Thread({ sessionToClose.close() }, "arcore-session-close").start()
+        Thread({ arCoreSessionToClose.close() }, "arcore-session-close").start()
     }
 }
