@@ -30,54 +30,54 @@ import kotlin.math.roundToInt
 import org.opencv.android.OpenCVLoader
 
 class ScanActivity : Activity() {
-    private lateinit var sessionController: ArSessionController
-    private lateinit var cameraRenderer: ArCameraRenderer
-    private lateinit var cameraSurface: GLSurfaceView
-    private lateinit var statusText: TextView
-    private lateinit var statusAction: Button
+    private lateinit var arCoreSessionController: ArSessionController
+    private lateinit var arCoreCameraRenderer: ArCameraRenderer
+    private lateinit var cameraPreviewSurface: GLSurfaceView
+    private lateinit var cameraStatusTextView: TextView
+    private lateinit var cameraStatusActionButton: Button
 
-    private val openCvAvailable by lazy { OpenCVLoader.initLocal() }
-    private var activityResumed = false
-    private var cameraSurfaceResumed = false
-    private var cameraPermissionRequested = false
-    private var lastTrackingState: TrackingState? = null
+    private val didOpenCvNativeLibraryLoad by lazy { OpenCVLoader.initLocal() }
+    private var isScanActivityResumed = false
+    private var isCameraPreviewResumed = false
+    private var hasRequestedCameraPermission = false
+    private var lastCameraTrackingStateReportedByGlThread: TrackingState? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cameraPermissionRequested = savedInstanceState?.getBoolean(CAMERA_PERMISSION_REQUESTED) == true
-        sessionController = ArSessionController(this)
-        cameraSurface = GLSurfaceView(this)
-        cameraRenderer = ArCameraRenderer(
-            sessionController = sessionController,
-            displayRotation = { cameraSurface.display?.rotation ?: Surface.ROTATION_0 },
-            onFrame = ::updateTrackingStatus,
-            onCameraUnavailable = ::handleCameraLost,
+        hasRequestedCameraPermission = savedInstanceState?.getBoolean(CAMERA_PERMISSION_REQUESTED_STATE_KEY) == true
+        arCoreSessionController = ArSessionController(this)
+        cameraPreviewSurface = GLSurfaceView(this)
+        arCoreCameraRenderer = ArCameraRenderer(
+            sessionController = arCoreSessionController,
+            displayRotation = { cameraPreviewSurface.display?.rotation ?: Surface.ROTATION_0 },
+            onFrame = ::postTrackingStatusFromArCoreFrame,
+            onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
         )
-        cameraSurface.setEGLContextClientVersion(2)
-        cameraSurface.setRenderer(cameraRenderer)
-        cameraSurface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
-        setContentView(createCameraScreen())
+        cameraPreviewSurface.setEGLContextClientVersion(2)
+        cameraPreviewSurface.setRenderer(arCoreCameraRenderer)
+        cameraPreviewSurface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        setContentView(createCameraPreviewWithStatusOverlay())
     }
 
     override fun onResume() {
         super.onResume()
-        activityResumed = true
-        startCameraIfPermitted()
+        isScanActivityResumed = true
+        resumeArCameraPreviewIfPermissionGranted()
     }
 
     override fun onPause() {
-        activityResumed = false
-        pauseCamera()
+        isScanActivityResumed = false
+        pauseCameraPreviewAndArCoreSession()
         super.onPause()
     }
 
     override fun onDestroy() {
-        sessionController.close()
+        arCoreSessionController.close()
         super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(CAMERA_PERMISSION_REQUESTED, cameraPermissionRequested)
+        outState.putBoolean(CAMERA_PERMISSION_REQUESTED_STATE_KEY, hasRequestedCameraPermission)
         super.onSaveInstanceState(outState)
     }
 
@@ -87,149 +87,161 @@ class ScanActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == CAMERA_PERMISSION_REQUEST) startCameraIfPermitted()
+        if (requestCode == CAMERA_PERMISSION_REQUEST_CODE) {
+            resumeArCameraPreviewIfPermissionGranted()
+        }
     }
 
-    private fun startCameraIfPermitted() {
-        if (!activityResumed || cameraSurfaceResumed) return
+    private fun resumeArCameraPreviewIfPermissionGranted() {
+        if (!isScanActivityResumed || isCameraPreviewResumed) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            showCameraPermissionAction()
+            showCameraPermissionRequestOrSettings()
             return
         }
 
         try {
-            if (!sessionController.resume()) {
-                showStatus(R.string.waiting_for_arcore)
+            val isArCoreSessionRunning = arCoreSessionController.resume()
+            if (!isArCoreSessionRunning) {
+                showCameraStatus(R.string.waiting_for_arcore)
                 return
             }
         } catch (exception: UnavailableDeviceNotCompatibleException) {
             Log.w(TAG, "ARCore device unsupported", exception)
-            showStatus(R.string.arcore_device_unsupported)
+            showCameraStatus(R.string.arcore_device_unsupported)
             return
         } catch (exception: UnavailableException) {
-            showArCoreUnavailable(exception)
+            showArCoreStartupFailure(exception)
             return
         } catch (exception: FatalException) {
-            showArCoreUnavailable(exception)
+            showArCoreStartupFailure(exception)
             return
         } catch (exception: CameraNotAvailableException) {
-            showCameraUnavailable(exception)
+            showCameraUnavailableWithRetry(exception)
             return
         } catch (_: SecurityException) {
-            showCameraPermissionAction()
+            showCameraPermissionRequestOrSettings()
             return
         }
 
-        showTrackingStatus(R.string.starting_camera)
-        cameraSurface.queueEvent {
-            lastTrackingState = null
-            cameraRenderer.resetForResume()
+        showCameraStatusWithOpenCvWarningIfNeeded(R.string.starting_camera)
+        cameraPreviewSurface.queueEvent {
+            lastCameraTrackingStateReportedByGlThread = null
+            arCoreCameraRenderer.resetForResume()
         }
-        cameraSurfaceResumed = true
-        cameraSurface.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-        cameraSurface.onResume()
+        isCameraPreviewResumed = true
+        cameraPreviewSurface.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        cameraPreviewSurface.onResume()
     }
 
-    private fun pauseCamera() {
-        cameraSurfaceResumed = false
+    private fun pauseCameraPreviewAndArCoreSession() {
+        isCameraPreviewResumed = false
         // Stop frame updates before pausing the native session they use.
-        cameraSurface.onPause()
-        sessionController.pause()
+        cameraPreviewSurface.onPause()
+        arCoreSessionController.pause()
     }
 
-    private fun showCameraPermissionAction() {
-        val permissionNeedsSettings = cameraPermissionRequested &&
+    private fun showCameraPermissionRequestOrSettings() {
+        val mustOpenSettingsToGrantCameraPermission = hasRequestedCameraPermission &&
             !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
-        if (permissionNeedsSettings) {
-            showStatus(R.string.camera_permission_required, R.string.open_settings) {
-                val appSettings = Uri.fromParts("package", packageName, null)
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appSettings))
+        if (mustOpenSettingsToGrantCameraPermission) {
+            showCameraStatus(R.string.camera_permission_required, R.string.open_settings) {
+                val appDetailsSettingsUri = Uri.fromParts("package", packageName, null)
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appDetailsSettingsUri))
             }
             return
         }
 
-        showStatus(R.string.camera_permission_required, R.string.allow_camera) {
-            cameraPermissionRequested = true
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST)
+        showCameraStatus(R.string.camera_permission_required, R.string.allow_camera) {
+            hasRequestedCameraPermission = true
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION_REQUEST_CODE)
         }
     }
 
-    private fun updateTrackingStatus(frame: Frame) {
-        val trackingState = frame.camera.trackingState
-        if (trackingState == lastTrackingState) return
-        lastTrackingState = trackingState
+    private fun postTrackingStatusFromArCoreFrame(arCoreFrame: Frame) {
+        val cameraTrackingState = arCoreFrame.camera.trackingState
+        if (cameraTrackingState == lastCameraTrackingStateReportedByGlThread) return
+        lastCameraTrackingStateReportedByGlThread = cameraTrackingState
 
-        val status = when (trackingState) {
+        val statusMessageResourceId = when (cameraTrackingState) {
             TrackingState.TRACKING -> R.string.tracking_ready
             TrackingState.PAUSED -> R.string.tracking_paused
             TrackingState.STOPPED -> R.string.tracking_stopped
         }
         runOnUiThread {
-            if (cameraSurfaceResumed) showTrackingStatus(status)
+            if (isCameraPreviewResumed) showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId)
         }
     }
 
-    private fun handleCameraLost(exception: CameraNotAvailableException) {
+    private fun pauseCameraPreviewAfterCameraLoss(cameraUnavailableException: CameraNotAvailableException) {
         runOnUiThread {
-            if (!cameraSurfaceResumed) return@runOnUiThread
-            pauseCamera()
-            showCameraUnavailable(exception)
+            if (!isCameraPreviewResumed) return@runOnUiThread
+            pauseCameraPreviewAndArCoreSession()
+            showCameraUnavailableWithRetry(cameraUnavailableException)
         }
     }
 
-    private fun showCameraUnavailable(exception: CameraNotAvailableException) {
-        Log.w(TAG, "ARCore camera unavailable", exception)
-        showStatus(R.string.camera_unavailable, R.string.retry_camera, ::startCameraIfPermitted)
+    private fun showCameraUnavailableWithRetry(cameraUnavailableException: CameraNotAvailableException) {
+        Log.w(TAG, "ARCore camera unavailable", cameraUnavailableException)
+        showCameraStatus(
+            messageResourceId = R.string.camera_unavailable,
+            actionLabelResourceId = R.string.retry_camera,
+            onActionButtonClick = ::resumeArCameraPreviewIfPermissionGranted,
+        )
     }
 
-    private fun showArCoreUnavailable(exception: Exception) {
-        Log.w(TAG, "ARCore unavailable", exception)
-        showStatus(R.string.arcore_unavailable)
+    private fun showArCoreStartupFailure(arCoreStartupException: Exception) {
+        Log.w(TAG, "ARCore unavailable", arCoreStartupException)
+        showCameraStatus(R.string.arcore_unavailable)
     }
 
-    private fun showTrackingStatus(status: Int) {
-        showStatus(status)
-        if (!openCvAvailable) {
-            statusText.text = getString(R.string.status_with_opencv_failure, statusText.text)
+    private fun showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId: Int) {
+        showCameraStatus(statusMessageResourceId)
+        if (!didOpenCvNativeLibraryLoad) {
+            cameraStatusTextView.text = getString(R.string.status_with_opencv_failure, cameraStatusTextView.text)
         }
     }
 
-    private fun showStatus(
-        message: Int,
-        actionLabel: Int? = null,
-        action: (() -> Unit)? = null,
+    private fun showCameraStatus(
+        messageResourceId: Int,
+        actionLabelResourceId: Int? = null,
+        onActionButtonClick: (() -> Unit)? = null,
     ) {
-        statusText.setText(message)
-        if (actionLabel == null) {
-            statusAction.visibility = View.GONE
-            statusAction.setOnClickListener(null)
+        cameraStatusTextView.setText(messageResourceId)
+        if (actionLabelResourceId == null) {
+            cameraStatusActionButton.visibility = View.GONE
+            cameraStatusActionButton.setOnClickListener(null)
         } else {
-            statusAction.setText(actionLabel)
-            statusAction.setOnClickListener { action?.invoke() }
-            statusAction.visibility = View.VISIBLE
+            cameraStatusActionButton.setText(actionLabelResourceId)
+            cameraStatusActionButton.setOnClickListener { onActionButtonClick?.invoke() }
+            cameraStatusActionButton.visibility = View.VISIBLE
         }
     }
 
-    private fun createCameraScreen(): FrameLayout {
-        statusText = TextView(this).apply { setTextColor(Color.WHITE) }
-        statusAction = Button(this).apply { visibility = View.GONE }
-        val panelPadding = (16 * resources.displayMetrics.density).roundToInt()
-        val statusPanel = LinearLayout(this).apply {
+    private fun createCameraPreviewWithStatusOverlay(): FrameLayout {
+        cameraStatusTextView = TextView(this).apply { setTextColor(Color.WHITE) }
+        cameraStatusActionButton = Button(this).apply { visibility = View.GONE }
+        val statusPanelPaddingPixels = (16 * resources.displayMetrics.density).roundToInt()
+        val cameraStatusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xD9000000.toInt())
-            setPadding(panelPadding, panelPadding, panelPadding, panelPadding)
-            addView(statusText)
-            addView(statusAction)
+            setPadding(
+                statusPanelPaddingPixels,
+                statusPanelPaddingPixels,
+                statusPanelPaddingPixels,
+                statusPanelPaddingPixels,
+            )
+            addView(cameraStatusTextView)
+            addView(cameraStatusActionButton)
         }
         return FrameLayout(this).apply {
-            addView(cameraSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(statusPanel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            addView(cameraPreviewSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(cameraStatusPanel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         }
     }
 
     private companion object {
         const val TAG = "ScanActivity"
-        const val CAMERA_PERMISSION_REQUEST = 1
-        const val CAMERA_PERMISSION_REQUESTED = "camera_permission_requested"
+        const val CAMERA_PERMISSION_REQUEST_CODE = 1
+        const val CAMERA_PERMISSION_REQUESTED_STATE_KEY = "camera_permission_requested"
     }
 }
