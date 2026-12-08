@@ -11,26 +11,28 @@ internal class PackedCameraPixels(
 
 internal object Yuv420CameraImageConverter {
     fun copyToPackedLuminanceAndRgb(cameraImage: Image): PackedCameraPixels {
-        require(cameraImage.format == ImageFormat.YUV_420_888)
+        require(cameraImage.format == ImageFormat.YUV_420_888) {
+            "Expected YUV_420_888 camera image format, got ${cameraImage.format}."
+        }
         val imageWidthPixels = cameraImage.width
         val imageHeightPixels = cameraImage.height
         val (luminancePlane, blueChromaPlane, redChromaPlane) = cameraImage.planes
-        val luminanceBytes = ByteArray(imageWidthPixels * imageHeightPixels)
-        val rgb888Bytes = ByteArray(luminanceBytes.size * RGB_CHANNELS_PER_PIXEL)
+        val packedLuminanceBytes = ByteArray(imageWidthPixels * imageHeightPixels)
+        val packedRgb888Bytes = ByteArray(packedLuminanceBytes.size * RGB_CHANNELS_PER_PIXEL)
 
-        copyPackedLuminanceRows(luminancePlane, imageWidthPixels, imageHeightPixels, luminanceBytes)
-        writePackedRgb888(
+        copyLuminancePlaneToPackedRows(luminancePlane, imageWidthPixels, imageHeightPixels, packedLuminanceBytes)
+        writePackedRgb888FromLuminanceAndChroma(
             imageWidthPixels,
             imageHeightPixels,
-            luminanceBytes,
+            packedLuminanceBytes,
             blueChromaPlane,
             redChromaPlane,
-            rgb888Bytes,
+            packedRgb888Bytes,
         )
-        return PackedCameraPixels(luminanceBytes, rgb888Bytes)
+        return PackedCameraPixels(packedLuminanceBytes, packedRgb888Bytes)
     }
 
-    private fun copyPackedLuminanceRows(
+    private fun copyLuminancePlaneToPackedRows(
         luminancePlane: Image.Plane,
         imageWidthPixels: Int,
         imageHeightPixels: Int,
@@ -45,7 +47,7 @@ internal object Yuv420CameraImageConverter {
         }
     }
 
-    private fun writePackedRgb888(
+    private fun writePackedRgb888FromLuminanceAndChroma(
         imageWidthPixels: Int,
         imageHeightPixels: Int,
         packedLuminanceBytes: ByteArray,
@@ -64,38 +66,44 @@ internal object Yuv420CameraImageConverter {
 
         for (imageRow in 0 until imageHeightPixels) {
             val chromaRow = imageRow / LUMA_PIXELS_PER_CHROMA_SAMPLE_AXIS
-            val blueChromaRowStart = firstBlueChromaByteIndex + chromaRow * blueChromaRowStrideBytes
-            val redChromaRowStart = firstRedChromaByteIndex + chromaRow * redChromaRowStrideBytes
-            val luminanceRowStart = imageRow * imageWidthPixels
+            val blueChromaRowStartByteIndex = firstBlueChromaByteIndex + chromaRow * blueChromaRowStrideBytes
+            val redChromaRowStartByteIndex = firstRedChromaByteIndex + chromaRow * redChromaRowStrideBytes
+            val packedLuminanceRowStartByteIndex = imageRow * imageWidthPixels
 
             for (imageColumn in 0 until imageWidthPixels) {
                 val chromaColumn = imageColumn / LUMA_PIXELS_PER_CHROMA_SAMPLE_AXIS
-                val blueChromaIndex = blueChromaRowStart + chromaColumn * blueChromaPixelStrideBytes
-                val redChromaIndex = redChromaRowStart + chromaColumn * redChromaPixelStrideBytes
-                val blueChromaSample = blueChromaBuffer.get(blueChromaIndex).toInt() and MAX_CHANNEL_VALUE
-                val redChromaSample = redChromaBuffer.get(redChromaIndex).toInt() and MAX_CHANNEL_VALUE
-                val blueChromaOffset = blueChromaSample - NEUTRAL_CHROMA
-                val redChromaOffset = redChromaSample - NEUTRAL_CHROMA
-                val luminanceIndex = luminanceRowStart + imageColumn
-                val luminance = packedLuminanceBytes[luminanceIndex].toInt() and MAX_CHANNEL_VALUE
-                // Camera2's default JFIF transform uses full-range BT.601 coefficients.
-                val red = luminance + 1.402 * redChromaOffset
-                val green = luminance - 0.344136 * blueChromaOffset - 0.714136 * redChromaOffset
-                val blue = luminance + 1.772 * blueChromaOffset
+                val blueChromaByteIndex = blueChromaRowStartByteIndex + chromaColumn * blueChromaPixelStrideBytes
+                val redChromaByteIndex = redChromaRowStartByteIndex + chromaColumn * redChromaPixelStrideBytes
+                val cbSample = blueChromaBuffer.get(blueChromaByteIndex).toInt() and MAX_UNSIGNED_BYTE_VALUE
+                val crSample = redChromaBuffer.get(redChromaByteIndex).toInt() and MAX_UNSIGNED_BYTE_VALUE
+                val centeredCbSample = cbSample - NEUTRAL_CHROMA_SAMPLE_VALUE
+                val centeredCrSample = crSample - NEUTRAL_CHROMA_SAMPLE_VALUE
+                val packedLuminanceByteIndex = packedLuminanceRowStartByteIndex + imageColumn
+                val luminanceSample = packedLuminanceBytes[packedLuminanceByteIndex].toInt() and MAX_UNSIGNED_BYTE_VALUE
+                val redChannelValue = luminanceSample + RED_FROM_CR_COEFFICIENT * centeredCrSample
+                val greenChannelValue = luminanceSample - GREEN_FROM_CB_COEFFICIENT * centeredCbSample -
+                    GREEN_FROM_CR_COEFFICIENT * centeredCrSample
+                val blueChannelValue = luminanceSample + BLUE_FROM_CB_COEFFICIENT * centeredCbSample
 
-                val firstChannelIndex = luminanceIndex * RGB_CHANNELS_PER_PIXEL
-                packedRgb888Bytes[firstChannelIndex] = toRgbChannelByte(red)
-                packedRgb888Bytes[firstChannelIndex + 1] = toRgbChannelByte(green)
-                packedRgb888Bytes[firstChannelIndex + 2] = toRgbChannelByte(blue)
+                val firstRgbChannelByteIndex = packedLuminanceByteIndex * RGB_CHANNELS_PER_PIXEL
+                packedRgb888Bytes[firstRgbChannelByteIndex] = roundAndClampToRgbChannelByte(redChannelValue)
+                packedRgb888Bytes[firstRgbChannelByteIndex + 1] = roundAndClampToRgbChannelByte(greenChannelValue)
+                packedRgb888Bytes[firstRgbChannelByteIndex + 2] = roundAndClampToRgbChannelByte(blueChannelValue)
             }
         }
     }
 
-    private fun toRgbChannelByte(channelValue: Double): Byte =
-        channelValue.roundToInt().coerceIn(0, MAX_CHANNEL_VALUE).toByte()
+    private fun roundAndClampToRgbChannelByte(channelValue: Double): Byte =
+        channelValue.roundToInt().coerceIn(0, MAX_UNSIGNED_BYTE_VALUE).toByte()
 
     private const val RGB_CHANNELS_PER_PIXEL = 3
     private const val LUMA_PIXELS_PER_CHROMA_SAMPLE_AXIS = 2
-    private const val MAX_CHANNEL_VALUE = 255
-    private const val NEUTRAL_CHROMA = 128
+    private const val MAX_UNSIGNED_BYTE_VALUE = 255
+    private const val NEUTRAL_CHROMA_SAMPLE_VALUE = 128
+
+    // Camera2's default JFIF transform uses full-range BT.601 coefficients.
+    private const val RED_FROM_CR_COEFFICIENT = 1.402
+    private const val GREEN_FROM_CB_COEFFICIENT = 0.344136
+    private const val GREEN_FROM_CR_COEFFICIENT = 0.714136
+    private const val BLUE_FROM_CB_COEFFICIENT = 1.772
 }
