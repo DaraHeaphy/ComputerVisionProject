@@ -9,9 +9,15 @@ import com.scantoar.shared.ScanVolume
 import kotlin.math.abs
 import kotlin.math.cos
 
+internal class CapturedScan(
+    val scanVolume: ScanVolume,
+    val keyframesInCaptureOrder: List<Keyframe>,
+)
+
 internal data class KeyframeScanProgress(
     val capturedKeyframeCount: Int,
     val isCapturing: Boolean,
+    val newlyCompletedScan: CapturedScan? = null,
 )
 
 /** Call from the GL thread so scan commands and ARCore frame updates run in order. */
@@ -31,9 +37,23 @@ internal class KeyframeScanCapture {
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
     }
 
-    fun finishScan(): KeyframeScanProgress {
+    fun finishScan(): KeyframeScanProgress? {
+        if (!isCapturing) return null
         isCapturing = false
-        return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
+
+        val capturedKeyframeCount = capturedKeyframes.size
+        val scanVolume = scanVolumeAtStart
+        val completedScan = if (scanVolume != null && capturedKeyframes.isNotEmpty()) {
+            CapturedScan(scanVolume, capturedKeyframes.toList())
+        } else {
+            null
+        }
+
+        // The snapshot owns the completed frame list while the writer runs on a different thread.
+        capturedKeyframes.clear()
+        scanVolumeAtStart = null
+        objectFromLastAcceptedCameraPose = null
+        return KeyframeScanProgress(capturedKeyframeCount, isCapturing, completedScan)
     }
 
     fun captureKeyframeIfCameraMoved(
