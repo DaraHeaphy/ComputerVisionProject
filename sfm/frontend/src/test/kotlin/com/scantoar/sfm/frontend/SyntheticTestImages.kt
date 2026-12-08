@@ -61,13 +61,4 @@ object SyntheticTestImages {
             arWorldFromCamera = IDENTITY_POSE_COLUMN_MAJOR.copyOf(),
         )
     }
-
-    fun shiftImageByPixels(image: Mat, shiftRightPixels: Double, shiftDownPixels: Double): Mat {
-        val translationMatrix = Mat(2, 3, CvType.CV_64F)
-        translationMatrix.put(0, 0, 1.0, 0.0, shiftRightPixels, 0.0, 1.0, shiftDownPixels)
-        val shiftedImage = Mat()
-        Imgproc.warpAffine(image, shiftedImage, translationMatrix, image.size())
-        translationMatrix.release()
-        return shiftedImage
-    }
 }
