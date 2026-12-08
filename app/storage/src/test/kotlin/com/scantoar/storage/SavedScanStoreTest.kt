@@ -2,6 +2,7 @@ package com.scantoar.storage
 
 import com.scantoar.shared.PoseSource
 import com.scantoar.shared.ReconstructionReport
+import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.ScannedModel
 import java.io.File
 import java.io.IOException
@@ -27,7 +28,8 @@ class SavedScanStoreTest {
 
     @Test
     fun savedScanLoadsBackExactlyAfterCreatingANewStore() {
-        savedScanStore.saveScan("chair", SavedScan(colouredTriangleModel, sfmReconstructionReport, 1_765_000_000_000))
+        val reconstructionResult = ReconstructionResult(colouredTriangleModel, sfmReconstructionReport)
+        savedScanStore.saveScan("chair", SavedScan(reconstructionResult, 1_765_000_000_000))
 
         val loadedScan = SavedScanStore(savedScansDirectory).loadScan("chair")
 
@@ -93,8 +95,13 @@ class SavedScanStoreTest {
         val modelWithIndexPastLastVertex = ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors, intArrayOf(0, 1, 3))
         val modelWithColourAboveOne = ScannedModel(floatArrayOf(0f, 0f, 0f), floatArrayOf(2f, 0f, 0f))
         val emptyModel = ScannedModel(FloatArray(0), FloatArray(0))
+        val modelWithEmptyTriangleList =
+            ScannedModel(colouredTriangleModel.vertices, colouredTriangleModel.colors, indices = IntArray(0))
+        val invalidModels = listOf(
+            modelWithNotANumber, modelWithIndexPastLastVertex, modelWithColourAboveOne, emptyModel, modelWithEmptyTriangleList,
+        )
 
-        for (invalidModel in listOf(modelWithNotANumber, modelWithIndexPastLastVertex, modelWithColourAboveOne, emptyModel)) {
+        for (invalidModel in invalidModels) {
             assertFailsWith<IllegalArgumentException> { savedScanStore.saveScan("invalid", SavedScan(invalidModel, null, 0)) }
         }
         assertEquals(emptyList(), savedScanStore.listSavedScansNewestFirst())

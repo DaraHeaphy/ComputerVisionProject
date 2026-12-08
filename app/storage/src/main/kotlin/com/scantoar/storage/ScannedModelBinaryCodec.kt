@@ -2,6 +2,7 @@ package com.scantoar.storage
 
 import com.scantoar.shared.PoseSource
 import com.scantoar.shared.ReconstructionReport
+import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.ScannedModel
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -17,7 +18,10 @@ class SavedScan(
     val model: ScannedModel,
     val reconstructionReport: ReconstructionReport?,
     val createdAtEpochMilliseconds: Long,
-)
+) {
+    constructor(reconstructionResult: ReconstructionResult, createdAtEpochMilliseconds: Long) :
+        this(reconstructionResult.model, reconstructionResult.report, createdAtEpochMilliseconds)
+}
 
 /**
  * Binary layout, version 1 (DataOutputStream, so big-endian):
@@ -173,7 +177,9 @@ object ScannedModelBinaryCodec {
         val triangleIndices = model.indices
         if (triangleIndices != null) {
             val vertexCount = model.vertices.size / 3
-            require(triangleIndices.size % 3 == 0) { "Indices must be triangle triples" }
+            require(triangleIndices.isNotEmpty() && triangleIndices.size % 3 == 0) {
+                "Indices must be a non-empty list of triangle triples"
+            }
             require(triangleIndices.all { vertexIndex -> vertexIndex in 0 until vertexCount }) { "Index out of range" }
         }
     }
