@@ -8,7 +8,7 @@ import com.google.ar.core.exceptions.CameraNotAvailableException
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
-/** [onFrame] runs on the GL thread and must consume the frame before the next ARCore update. */
+/** [onFrame] runs on the GL thread. The next ARCore update can invalidate the frame's data. */
 internal class ArCameraRenderer(
     private val sessionController: ArSessionController,
     private val displayRotation: () -> Int,
@@ -47,27 +47,35 @@ internal class ArCameraRenderer(
         val runningArCoreSession = sessionController.runningSession ?: return
         if (hasLostCameraAccess || viewportWidthPixels == 0 || viewportHeightPixels == 0) return
 
-        if (arCoreSessionWithBoundCameraTexture !== runningArCoreSession) {
-            runningArCoreSession.setCameraTextureName(cameraBackgroundRenderer.cameraTextureId)
-            arCoreSessionWithBoundCameraTexture = runningArCoreSession
-        }
+        bindCameraTextureToSessionIfNeeded(runningArCoreSession)
+        updateArCoreDisplayGeometryIfNeeded(runningArCoreSession)
 
+        val arCoreFrame = updateArCoreFrameOrReportCameraLoss(runningArCoreSession) ?: return
+        if (arCoreFrame.timestamp == 0L) return
+        cameraBackgroundRenderer.draw(arCoreFrame)
+        onFrame(arCoreFrame)
+    }
+
+    private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {
+        if (arCoreSessionWithBoundCameraTexture === runningArCoreSession) return
+        runningArCoreSession.setCameraTextureName(cameraBackgroundRenderer.cameraTextureId)
+        arCoreSessionWithBoundCameraTexture = runningArCoreSession
+    }
+
+    private fun updateArCoreDisplayGeometryIfNeeded(runningArCoreSession: Session) {
         val currentDisplayRotation = displayRotation()
-        if (currentDisplayRotation != displayRotationAppliedToArCore) {
-            runningArCoreSession.setDisplayGeometry(currentDisplayRotation, viewportWidthPixels, viewportHeightPixels)
-            displayRotationAppliedToArCore = currentDisplayRotation
-        }
+        if (currentDisplayRotation == displayRotationAppliedToArCore) return
+        runningArCoreSession.setDisplayGeometry(currentDisplayRotation, viewportWidthPixels, viewportHeightPixels)
+        displayRotationAppliedToArCore = currentDisplayRotation
+    }
 
-        val arCoreFrame = try {
+    private fun updateArCoreFrameOrReportCameraLoss(runningArCoreSession: Session): Frame? {
+        return try {
             runningArCoreSession.update()
         } catch (cameraUnavailableException: CameraNotAvailableException) {
             hasLostCameraAccess = true
             onCameraUnavailable(cameraUnavailableException)
-            return
+            null
         }
-
-        if (arCoreFrame.timestamp == 0L) return
-        cameraBackgroundRenderer.draw(arCoreFrame)
-        onFrame(arCoreFrame)
     }
 }
