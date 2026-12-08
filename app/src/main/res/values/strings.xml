@@ -13,4 +13,9 @@
     <string name="tracking_paused">Move the phone slowly to establish tracking.</string>
     <string name="tracking_stopped">Tracking stopped.</string>
     <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
+    <string name="start_scan">Start scan</string>
+    <string name="finish_scan">Finish scan</string>
+    <string name="start_new_scan">Start new scan</string>
+    <string name="scan_capture_progress">Keyframes: %1$d\nMove sideways around the object.</string>
+    <string name="scan_capture_finished">Scan finished. Keyframes: %1$d</string>
 </resources>
