@@ -26,3 +26,10 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("benchmark") {
+    group = "verification"
+    description = "Runs the reconstruction on synthetic scans and prints a Markdown results table."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.scantoar.fusion.SyntheticBenchmarkKt")
+}
