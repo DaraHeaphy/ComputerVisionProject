@@ -96,7 +96,6 @@ class ScanActivity : Activity() {
 
     override fun onDestroy() {
         arCoreSessionController.close()
-        scanFixtureRecorder.closeAfterQueuedWrites()
         super.onDestroy()
     }
 
@@ -221,7 +220,7 @@ class ScanActivity : Activity() {
         postScanVolumeTrackingStatusIfChanged(anchorTrackingState)
 
         val updatedScanCaptureProgress = updateCaptureForPlacedScanVolume(arCoreFrame, anchorTrackingState) ?: return
-        runOnUiThread { applyScanCaptureProgressToControls(updatedScanCaptureProgress) }
+        dispatchScanCaptureProgressFromGlThread(updatedScanCaptureProgress)
     }
 
     private fun updateCaptureForPlacedScanVolume(
@@ -286,37 +285,44 @@ class ScanActivity : Activity() {
             } else {
                 scanVolumePlacement.snapshotTrackedScanVolume()?.let(keyframeScanCapture::startNewScan)
             }
-            runOnUiThread {
-                isAwaitingScanCommandResult = false
-                if (updatedScanCaptureProgress != null) {
-                    if (updatedScanCaptureProgress.isCapturing) didLastScanVolumeTapMissSurface = false
-                    applyScanCaptureProgressToControls(updatedScanCaptureProgress)
-                } else {
-                    updateScanCaptureControls()
-                }
+            dispatchScanCaptureProgressFromGlThread(updatedScanCaptureProgress, isScanCommandResult = true)
+        }
+    }
+
+    private fun dispatchScanCaptureProgressFromGlThread(
+        scanCaptureProgress: KeyframeScanProgress?,
+        isScanCommandResult: Boolean = false,
+    ) {
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            if (isScanCommandResult) isAwaitingScanCommandResult = false
+            if (scanCaptureProgress == null) {
+                updateScanCaptureControls()
+            } else {
+                applyScanCaptureProgressToControls(scanCaptureProgress)
             }
         }
+
+        // A completed scan can be saved even if the activity disappears before its UI callback runs.
+        scanCaptureProgress?.newlyCompletedScan?.let(::writeScanFixtureAndReportResult)
     }
 
     private fun applyScanCaptureProgressToControls(scanCaptureProgress: KeyframeScanProgress) {
         if (scanCaptureProgress.isCapturing && latestScanProgressFromGlThread?.isCapturing != true) {
             scanFixtureSaveStatus = null
+            didLastScanVolumeTapMissSurface = false
         }
 
-        val completedScan = scanCaptureProgress.newlyCompletedScan
-        if (completedScan == null) {
+        if (scanCaptureProgress.newlyCompletedScan == null) {
             latestScanProgressFromGlThread = scanCaptureProgress
-            updateScanCaptureControls()
         } else {
             latestScanProgressFromGlThread = scanCaptureProgress.copy(newlyCompletedScan = null)
-            saveCompletedScanFixture(completedScan)
+            scanFixtureSaveStatus = ScanFixtureSaveStatus.Saving
         }
+        updateScanCaptureControls()
     }
 
-    private fun saveCompletedScanFixture(completedScan: CapturedScan) {
-        if (isDestroyed) return
-        scanFixtureSaveStatus = ScanFixtureSaveStatus.Saving
-        updateScanCaptureControls()
+    private fun writeScanFixtureAndReportResult(completedScan: CapturedScan) {
         scanFixtureRecorder.saveFixture(completedScan) { savedFixtureResult ->
             if (isDestroyed) return@saveFixture
             scanFixtureSaveStatus = savedFixtureResult.fold(
@@ -333,7 +339,9 @@ class ScanActivity : Activity() {
     private fun retrySavingCompletedScanFixture() {
         if (isAwaitingScanCommandResult) return
         val failedSave = scanFixtureSaveStatus as? ScanFixtureSaveStatus.Failed ?: return
-        saveCompletedScanFixture(failedSave.completedScan)
+        scanFixtureSaveStatus = ScanFixtureSaveStatus.Saving
+        updateScanCaptureControls()
+        writeScanFixtureAndReportResult(failedSave.completedScan)
     }
 
     private fun updateScanCaptureControls() {

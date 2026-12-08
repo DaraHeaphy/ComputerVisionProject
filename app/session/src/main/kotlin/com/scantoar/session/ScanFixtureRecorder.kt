@@ -10,7 +10,6 @@ import java.io.IOException
 import java.util.concurrent.Executors
 
 internal class ScanFixtureRecorder(private val applicationContext: Context) {
-    private val fixtureWriteExecutor = Executors.newSingleThreadExecutor()
     private val mainThreadHandler = Handler(Looper.getMainLooper())
 
     fun saveFixture(scan: CapturedScan, onSaveFinished: (Result<File>) -> Unit) {
@@ -18,10 +17,6 @@ internal class ScanFixtureRecorder(private val applicationContext: Context) {
             val savedFixtureResult = writeFixtureInAppStorage(scan)
             mainThreadHandler.post { onSaveFinished(savedFixtureResult) }
         }
-    }
-
-    fun closeAfterQueuedWrites() {
-        fixtureWriteExecutor.shutdown()
     }
 
     private fun writeFixtureInAppStorage(scan: CapturedScan): Result<File> = try {
@@ -33,5 +28,9 @@ internal class ScanFixtureRecorder(private val applicationContext: Context) {
         Result.failure(writeFailure)
     } catch (storageAccessFailure: SecurityException) {
         Result.failure(storageAccessFailure)
+    }
+
+    private companion object {
+        val fixtureWriteExecutor = Executors.newSingleThreadExecutor()
     }
 }
