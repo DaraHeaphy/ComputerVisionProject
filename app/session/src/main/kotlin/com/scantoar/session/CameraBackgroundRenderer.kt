@@ -30,7 +30,7 @@ internal class CameraBackgroundRenderer {
 
     fun initialize() {
         cameraTextureId = createExternalCameraTexture()
-        cameraBackgroundProgramId = linkCameraBackgroundProgram()
+        cameraBackgroundProgramId = linkGlShaderProgram(VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE)
         clipSpacePositionAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "clipSpacePosition")
         cameraTextureUvAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "cameraTextureUv")
         cameraImageSamplerUniformLocation = GLES20.glGetUniformLocation(cameraBackgroundProgramId, "cameraImageSampler")
@@ -97,33 +97,6 @@ internal class CameraBackgroundRenderer {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, FULL_SCREEN_QUAD_VERTEX_COUNT)
         GLES20.glDisableVertexAttribArray(clipSpacePositionAttributeLocation)
         GLES20.glDisableVertexAttribArray(cameraTextureUvAttributeLocation)
-    }
-
-    private fun linkCameraBackgroundProgram(): Int {
-        val vertexShaderId = compileGlesShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER_SOURCE)
-        val fragmentShaderId = compileGlesShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE)
-        val programId = GLES20.glCreateProgram()
-        GLES20.glAttachShader(programId, vertexShaderId)
-        GLES20.glAttachShader(programId, fragmentShaderId)
-        GLES20.glLinkProgram(programId)
-        GLES20.glDeleteShader(vertexShaderId)
-        GLES20.glDeleteShader(fragmentShaderId)
-
-        val programLinkStatus = IntArray(1)
-        GLES20.glGetProgramiv(programId, GLES20.GL_LINK_STATUS, programLinkStatus, 0)
-        check(programLinkStatus[0] == GLES20.GL_TRUE) { GLES20.glGetProgramInfoLog(programId) }
-        return programId
-    }
-
-    private fun compileGlesShader(glesShaderType: Int, shaderSource: String): Int {
-        val shaderId = GLES20.glCreateShader(glesShaderType)
-        GLES20.glShaderSource(shaderId, shaderSource)
-        GLES20.glCompileShader(shaderId)
-
-        val shaderCompileStatus = IntArray(1)
-        GLES20.glGetShaderiv(shaderId, GLES20.GL_COMPILE_STATUS, shaderCompileStatus, 0)
-        check(shaderCompileStatus[0] == GLES20.GL_TRUE) { GLES20.glGetShaderInfoLog(shaderId) }
-        return shaderId
     }
 
     private companion object {
