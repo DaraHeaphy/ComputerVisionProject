@@ -26,6 +26,8 @@ import com.google.ar.core.exceptions.FatalException
 import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
 import com.google.ar.core.exceptions.UnavailableException
 import com.scantoar.R
+import com.scantoar.capture.KeyframeScanCapture
+import com.scantoar.capture.KeyframeScanProgress
 import kotlin.math.roundToInt
 import org.opencv.android.OpenCVLoader
 
@@ -35,12 +37,18 @@ class ScanActivity : Activity() {
     private lateinit var cameraPreviewSurface: GLSurfaceView
     private lateinit var cameraStatusTextView: TextView
     private lateinit var cameraStatusActionButton: Button
+    private lateinit var scanProgressTextView: TextView
+    private lateinit var scanCaptureActionButton: Button
 
+    private val keyframeScanCapture = KeyframeScanCapture()
     private val didOpenCvNativeLibraryLoad by lazy { OpenCVLoader.initLocal() }
     private var isScanActivityResumed = false
     private var isCameraPreviewResumed = false
+    private var isCameraTrackingReady = false
     private var hasRequestedCameraPermission = false
     private var lastCameraTrackingStateReportedByGlThread: TrackingState? = null
+    private var latestScanCaptureProgress: KeyframeScanProgress? = null
+    private var isScanCommandPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,7 +58,7 @@ class ScanActivity : Activity() {
         arCoreCameraRenderer = ArCameraRenderer(
             sessionController = arCoreSessionController,
             displayRotation = { cameraPreviewSurface.display?.rotation ?: Surface.ROTATION_0 },
-            onFrame = ::postTrackingStatusFromArCoreFrame,
+            onFrame = ::handleArCoreFrameOnGlThread,
             onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
         )
         cameraPreviewSurface.setEGLContextClientVersion(2)
@@ -135,6 +143,8 @@ class ScanActivity : Activity() {
 
     private fun pauseCameraPreviewAndArCoreSession() {
         isCameraPreviewResumed = false
+        isCameraTrackingReady = false
+        updateScanCaptureControls()
         // Stop frame updates before pausing the native session they use.
         cameraPreviewSurface.onPause()
         arCoreSessionController.pause()
@@ -157,8 +167,13 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun postTrackingStatusFromArCoreFrame(arCoreFrame: Frame) {
-        val cameraTrackingState = arCoreFrame.camera.trackingState
+    private fun handleArCoreFrameOnGlThread(arCoreFrame: Frame) {
+        postCameraTrackingStatusIfChanged(arCoreFrame.camera.trackingState)
+        val updatedScanCaptureProgress = keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame) ?: return
+        runOnUiThread { showScanCaptureProgress(updatedScanCaptureProgress) }
+    }
+
+    private fun postCameraTrackingStatusIfChanged(cameraTrackingState: TrackingState) {
         if (cameraTrackingState == lastCameraTrackingStateReportedByGlThread) return
         lastCameraTrackingStateReportedByGlThread = cameraTrackingState
 
@@ -168,8 +183,65 @@ class ScanActivity : Activity() {
             TrackingState.STOPPED -> R.string.tracking_stopped
         }
         runOnUiThread {
-            if (isCameraPreviewResumed) showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId)
+            if (!isCameraPreviewResumed) return@runOnUiThread
+            isCameraTrackingReady = cameraTrackingState == TrackingState.TRACKING
+            showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId)
+            updateScanCaptureControls()
         }
+    }
+
+    private fun requestStartOrFinishScan() {
+        if (!isCameraPreviewResumed || isScanCommandPending) return
+        val shouldFinishCurrentScan = latestScanCaptureProgress?.isCapturing == true
+        if (!shouldFinishCurrentScan && !isCameraTrackingReady) return
+
+        isScanCommandPending = true
+        updateScanCaptureControls()
+        cameraPreviewSurface.queueEvent {
+            val updatedScanCaptureProgress = if (shouldFinishCurrentScan) {
+                keyframeScanCapture.finishScan()
+            } else {
+                keyframeScanCapture.startNewScan()
+            }
+            runOnUiThread {
+                isScanCommandPending = false
+                showScanCaptureProgress(updatedScanCaptureProgress)
+            }
+        }
+    }
+
+    private fun showScanCaptureProgress(scanCaptureProgress: KeyframeScanProgress) {
+        latestScanCaptureProgress = scanCaptureProgress
+        updateScanCaptureControls()
+    }
+
+    private fun updateScanCaptureControls() {
+        val scanCaptureProgress = latestScanCaptureProgress
+        val isScanCapturing = scanCaptureProgress?.isCapturing == true
+        val canStartOrFinishScan = isCameraPreviewResumed && (isCameraTrackingReady || isScanCapturing)
+
+        scanCaptureActionButton.visibility = if (canStartOrFinishScan) View.VISIBLE else View.GONE
+        scanCaptureActionButton.isEnabled = !isScanCommandPending
+        scanCaptureActionButton.setText(
+            when {
+                isScanCapturing -> R.string.finish_scan
+                scanCaptureProgress == null -> R.string.start_scan
+                else -> R.string.start_new_scan
+            },
+        )
+
+        if (!isCameraPreviewResumed || scanCaptureProgress == null) {
+            scanProgressTextView.visibility = View.GONE
+            return
+        }
+
+        val scanProgressMessageResourceId = if (isScanCapturing) {
+            R.string.scan_capture_progress
+        } else {
+            R.string.scan_capture_finished
+        }
+        scanProgressTextView.text = getString(scanProgressMessageResourceId, scanCaptureProgress.capturedKeyframeCount)
+        scanProgressTextView.visibility = View.VISIBLE
     }
 
     private fun pauseCameraPreviewAfterCameraLoss(cameraUnavailableException: CameraNotAvailableException) {
@@ -220,6 +292,14 @@ class ScanActivity : Activity() {
     private fun createCameraPreviewWithStatusOverlay(): FrameLayout {
         cameraStatusTextView = TextView(this).apply { setTextColor(Color.WHITE) }
         cameraStatusActionButton = Button(this).apply { visibility = View.GONE }
+        scanProgressTextView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            visibility = View.GONE
+        }
+        scanCaptureActionButton = Button(this).apply {
+            visibility = View.GONE
+            setOnClickListener { requestStartOrFinishScan() }
+        }
         val statusPanelPaddingPixels = (16 * resources.displayMetrics.density).roundToInt()
         val cameraStatusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -232,6 +312,8 @@ class ScanActivity : Activity() {
             )
             addView(cameraStatusTextView)
             addView(cameraStatusActionButton)
+            addView(scanProgressTextView)
+            addView(scanCaptureActionButton)
         }
         return FrameLayout(this).apply {
             addView(cameraPreviewSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
