@@ -4,7 +4,6 @@ import android.media.Image
 import com.google.ar.core.Camera
 import com.google.ar.core.CameraIntrinsics
 import com.google.ar.core.Frame
-import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.scantoar.shared.Intrinsics
@@ -15,7 +14,11 @@ internal object ArCoreKeyframeCapture {
      * Call on the GL thread before the next ARCore frame update. A null result
      * means the frame has no tracked camera pose or its CPU image is unavailable.
      */
-    fun tryCaptureKeyframe(arCoreFrame: Frame, keyframeId: Int): Keyframe? {
+    fun tryCaptureKeyframe(
+        arCoreFrame: Frame,
+        keyframeId: Int,
+        scanWorldFromOpenGlCameraMatrix: FloatArray,
+    ): Keyframe? {
         val frameTimestampNanoseconds = arCoreFrame.timestamp
         val arCoreCamera = arCoreFrame.camera
         if (frameTimestampNanoseconds == 0L || arCoreCamera.trackingState != TrackingState.TRACKING) {
@@ -29,7 +32,13 @@ internal object ArCoreKeyframeCapture {
         }
 
         return acquiredCpuCameraImage.use { cpuCameraImage ->
-            buildKeyframeFromCpuCameraImage(cpuCameraImage, arCoreCamera, keyframeId, frameTimestampNanoseconds)
+            buildKeyframeFromCpuCameraImage(
+                cpuCameraImage,
+                arCoreCamera,
+                keyframeId,
+                frameTimestampNanoseconds,
+                scanWorldFromOpenGlCameraMatrix,
+            )
         }
     }
 
@@ -38,6 +47,7 @@ internal object ArCoreKeyframeCapture {
         arCoreCamera: Camera,
         keyframeId: Int,
         frameTimestampNanoseconds: Long,
+        scanWorldFromOpenGlCameraMatrix: FloatArray,
     ): Keyframe {
         val cpuImageIntrinsics = copyCpuImageIntrinsicsFromArCore(arCoreCamera.imageIntrinsics)
         val intrinsicsMatchCpuImageDimensions =
@@ -53,7 +63,7 @@ internal object ArCoreKeyframeCapture {
             gray = packedCameraPixels.luminanceBytes,
             rgb = packedCameraPixels.rgb888Bytes,
             intrinsics = cpuImageIntrinsics,
-            arWorldFromCamera = convertOpenGlPoseToWorldFromOpenCvCameraMatrix(arCoreCamera.pose),
+            arWorldFromCamera = convertCameraMatrixToOpenCvAxes(scanWorldFromOpenGlCameraMatrix),
         )
     }
 
@@ -71,9 +81,8 @@ internal object ArCoreKeyframeCapture {
         )
     }
 
-    private fun convertOpenGlPoseToWorldFromOpenCvCameraMatrix(worldFromOpenGlCameraPose: Pose): FloatArray {
-        val columnMajorWorldFromOpenCvCamera = FloatArray(CAMERA_POSE_MATRIX_DIMENSION * CAMERA_POSE_MATRIX_DIMENSION)
-        worldFromOpenGlCameraPose.toMatrix(columnMajorWorldFromOpenCvCamera, 0)
+    private fun convertCameraMatrixToOpenCvAxes(scanWorldFromOpenGlCameraMatrix: FloatArray): FloatArray {
+        val columnMajorWorldFromOpenCvCamera = scanWorldFromOpenGlCameraMatrix.copyOf()
 
         // Change the camera basis only, preserving the world coordinate system and camera position.
         for (matrixRow in 0 until CAMERA_POSE_MATRIX_DIMENSION) {

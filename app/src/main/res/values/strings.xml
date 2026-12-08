@@ -13,6 +13,10 @@
     <string name="tracking_paused">Move the phone slowly to establish tracking.</string>
     <string name="tracking_stopped">Tracking stopped.</string>
     <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
+    <string name="place_scan_volume">Tap the surface at the base of the object to place the scan box.</string>
+    <string name="scan_volume_surface_not_found">Move the phone slowly to detect the surface, then tap it again.</string>
+    <string name="scan_volume_placed">Scan box placed. Tap another spot to move it.</string>
+    <string name="scan_volume_tracking_paused">Point the phone back at the surface to recover the scan box.</string>
     <string name="start_scan">Start scan</string>
     <string name="finish_scan">Finish scan</string>
     <string name="start_new_scan">Start new scan</string>

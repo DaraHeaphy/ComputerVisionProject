@@ -1,9 +1,11 @@
 package com.scantoar.capture
 
+import android.opengl.Matrix
 import com.google.ar.core.Frame
 import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
 import com.scantoar.shared.Keyframe
+import com.scantoar.shared.ScanVolume
 import kotlin.math.abs
 import kotlin.math.cos
 
@@ -15,12 +17,16 @@ internal data class KeyframeScanProgress(
 /** Call from the GL thread so scan commands and ARCore frame updates run in order. */
 internal class KeyframeScanCapture {
     private val capturedKeyframes = mutableListOf<Keyframe>()
-    private var cameraPoseAtLastAcceptedKeyframe: Pose? = null
-    private var isCapturing = false
+    private var scanVolumeAtStart: ScanVolume? = null
+    private var objectFromLastAcceptedCameraPose: Pose? = null
 
-    fun startNewScan(): KeyframeScanProgress {
+    var isCapturing = false
+        private set
+
+    fun startNewScan(scanVolume: ScanVolume): KeyframeScanProgress {
         capturedKeyframes.clear()
-        cameraPoseAtLastAcceptedKeyframe = null
+        scanVolumeAtStart = scanVolume
+        objectFromLastAcceptedCameraPose = null
         isCapturing = true
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
     }
@@ -30,20 +36,34 @@ internal class KeyframeScanCapture {
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
     }
 
-    fun captureKeyframeIfCameraMoved(arCoreFrame: Frame): KeyframeScanProgress? {
+    fun captureKeyframeIfCameraMoved(
+        arCoreFrame: Frame,
+        currentWorldFromObjectPose: Pose,
+    ): KeyframeScanProgress? {
         if (!isCapturing) return null
-        val selectedCameraPose = selectTrackedCameraPoseForFirstOrMovedFrame(arCoreFrame) ?: return null
+        val referenceScanVolume = scanVolumeAtStart ?: return null
+        val selectedObjectFromCameraPose =
+            selectObjectFromCameraPoseForFirstOrMovedFrame(arCoreFrame, currentWorldFromObjectPose) ?: return null
         val nextKeyframeId = capturedKeyframes.size
-        val acceptedKeyframe = ArCoreKeyframeCapture.tryCaptureKeyframe(arCoreFrame, keyframeId = nextKeyframeId)
-            ?: return null
+        val acceptedKeyframe = ArCoreKeyframeCapture.tryCaptureKeyframe(
+            arCoreFrame,
+            keyframeId = nextKeyframeId,
+            scanWorldFromOpenGlCameraMatrix = buildScanWorldFromCameraMatrix(
+                referenceScanVolume,
+                selectedObjectFromCameraPose,
+            ),
+        ) ?: return null
 
         capturedKeyframes.add(acceptedKeyframe)
-        cameraPoseAtLastAcceptedKeyframe = selectedCameraPose
+        objectFromLastAcceptedCameraPose = selectedObjectFromCameraPose
         if (capturedKeyframes.size == MAX_KEYFRAMES_PER_SCAN) return finishScan()
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
     }
 
-    private fun selectTrackedCameraPoseForFirstOrMovedFrame(arCoreFrame: Frame): Pose? {
+    private fun selectObjectFromCameraPoseForFirstOrMovedFrame(
+        arCoreFrame: Frame,
+        currentWorldFromObjectPose: Pose,
+    ): Pose? {
         val frameTimestampNanoseconds = arCoreFrame.timestamp
         if (frameTimestampNanoseconds == 0L) return null
 
@@ -58,15 +78,24 @@ internal class KeyframeScanCapture {
         val arCoreCamera = arCoreFrame.camera
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return null
 
-        val cameraPoseForCurrentFrame = arCoreCamera.pose
-        val cameraPoseForLastKeyframe = cameraPoseAtLastAcceptedKeyframe ?: return cameraPoseForCurrentFrame
+        // ARCore can refine its world origin. Compare motion relative to the same physical anchor across frames.
+        val objectFromCurrentCameraPose = currentWorldFromObjectPose.inverse().compose(arCoreCamera.pose)
+        val objectFromLastCameraPose = objectFromLastAcceptedCameraPose ?: return objectFromCurrentCameraPose
         if (
-            cameraTranslationReachesKeyframeThreshold(cameraPoseForLastKeyframe, cameraPoseForCurrentFrame) ||
-            cameraRotationReachesKeyframeThreshold(cameraPoseForLastKeyframe, cameraPoseForCurrentFrame)
+            cameraTranslationReachesKeyframeThreshold(objectFromLastCameraPose, objectFromCurrentCameraPose) ||
+            cameraRotationReachesKeyframeThreshold(objectFromLastCameraPose, objectFromCurrentCameraPose)
         ) {
-            return cameraPoseForCurrentFrame
+            return objectFromCurrentCameraPose
         }
         return null
+    }
+
+    private fun buildScanWorldFromCameraMatrix(scanVolume: ScanVolume, objectFromCameraPose: Pose): FloatArray {
+        val objectFromCameraMatrix = FloatArray(16)
+        objectFromCameraPose.toMatrix(objectFromCameraMatrix, 0)
+        val scanWorldFromCameraMatrix = FloatArray(16)
+        Matrix.multiplyMM(scanWorldFromCameraMatrix, 0, scanVolume.worldFromObject, 0, objectFromCameraMatrix, 0)
+        return scanWorldFromCameraMatrix
     }
 
     private fun cameraTranslationReachesKeyframeThreshold(

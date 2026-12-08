@@ -4,6 +4,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
+import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -11,11 +12,13 @@ import javax.microedition.khronos.opengles.GL10
 /** [onFrame] runs on the GL thread. The next ARCore update can invalidate the frame's data. */
 internal class ArCameraRenderer(
     private val sessionController: ArSessionController,
+    private val scanVolumePlacement: ScanVolumePlacement,
     private val displayRotation: () -> Int,
     private val onFrame: (Frame) -> Unit,
     private val onCameraUnavailable: (CameraNotAvailableException) -> Unit,
 ) : GLSurfaceView.Renderer {
     private val cameraBackgroundRenderer = CameraBackgroundRenderer()
+    private val scanVolumeWireframeRenderer = ScanVolumeWireframeRenderer()
     private var viewportWidthPixels = 0
     private var viewportHeightPixels = 0
     private var displayRotationAppliedToArCore: Int? = null
@@ -31,6 +34,7 @@ internal class ArCameraRenderer(
     override fun onSurfaceCreated(unusedGl: GL10?, unusedEglConfig: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         cameraBackgroundRenderer.initialize()
+        scanVolumeWireframeRenderer.initialize()
         arCoreSessionWithBoundCameraTexture = null
     }
 
@@ -54,6 +58,14 @@ internal class ArCameraRenderer(
         if (arCoreFrame.timestamp == 0L) return
         cameraBackgroundRenderer.draw(arCoreFrame)
         onFrame(arCoreFrame)
+        drawScanVolumeWhenTracked(arCoreFrame)
+    }
+
+    private fun drawScanVolumeWhenTracked(arCoreFrame: Frame) {
+        val arCoreCamera = arCoreFrame.camera
+        if (arCoreCamera.trackingState != TrackingState.TRACKING) return
+        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
+        scanVolumeWireframeRenderer.draw(arCoreCamera, worldFromObjectPose)
     }
 
     private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {

@@ -2,6 +2,7 @@ package com.scantoar.session
 
 import android.app.Activity
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
 import com.google.ar.core.Session
 
 internal class ArSessionController(private val scanActivity: Activity) {
@@ -33,7 +34,17 @@ internal class ArSessionController(private val scanActivity: Activity) {
             return null
         }
 
-        return Session(scanActivity).also { newArCoreSession -> ownedArCoreSession = newArCoreSession }
+        val newArCoreSession = Session(scanActivity)
+        try {
+            val scanSessionConfig = newArCoreSession.config
+            scanSessionConfig.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
+            newArCoreSession.configure(scanSessionConfig)
+        } catch (configurationFailure: RuntimeException) {
+            releaseSessionOnBackgroundThread(newArCoreSession)
+            throw configurationFailure
+        }
+        ownedArCoreSession = newArCoreSession
+        return newArCoreSession
     }
 
     fun pause() {
@@ -46,6 +57,10 @@ internal class ArSessionController(private val scanActivity: Activity) {
         pause()
         val arCoreSessionToClose = ownedArCoreSession ?: return
         ownedArCoreSession = null
+        releaseSessionOnBackgroundThread(arCoreSessionToClose)
+    }
+
+    private fun releaseSessionOnBackgroundThread(arCoreSessionToClose: Session) {
         // ARCore can take several seconds to release native session resources.
         Thread({ arCoreSessionToClose.close() }, "arcore-session-close").start()
     }

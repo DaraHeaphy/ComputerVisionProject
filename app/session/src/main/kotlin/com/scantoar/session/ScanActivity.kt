@@ -10,7 +10,9 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -37,16 +39,22 @@ class ScanActivity : Activity() {
     private lateinit var cameraPreviewSurface: GLSurfaceView
     private lateinit var cameraStatusTextView: TextView
     private lateinit var cameraStatusActionButton: Button
+    private lateinit var scanVolumeInstructionsTextView: TextView
     private lateinit var scanProgressTextView: TextView
     private lateinit var scanCaptureActionButton: Button
 
     private val keyframeScanCapture = KeyframeScanCapture()
+    private val scanVolumePlacement = ScanVolumePlacement()
     private val didOpenCvNativeLibraryLoad by lazy { OpenCVLoader.initLocal() }
     private var isScanActivityResumed = false
     private var isCameraPreviewResumed = false
     private var isCameraTrackingReady = false
     private var hasRequestedCameraPermission = false
     private var lastCameraTrackingStateReportedByGlThread: TrackingState? = null
+    private var lastAnchorTrackingStateReportedByGlThread: TrackingState? = null
+    private var scanVolumeAnchorTrackingState: TrackingState? = null
+    private var didLastScanVolumeTapMissSurface = false
+    private var isAwaitingScanVolumePlacement = false
     private var latestScanProgressFromGlThread: KeyframeScanProgress? = null
     private var isAwaitingScanCommandResult = false
 
@@ -57,6 +65,7 @@ class ScanActivity : Activity() {
         cameraPreviewSurface = GLSurfaceView(this)
         arCoreCameraRenderer = ArCameraRenderer(
             sessionController = arCoreSessionController,
+            scanVolumePlacement = scanVolumePlacement,
             displayRotation = { cameraPreviewSurface.display?.rotation ?: Surface.ROTATION_0 },
             onFrame = ::reportTrackingAndCaptureKeyframeOnGlThread,
             onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
@@ -64,6 +73,7 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.setEGLContextClientVersion(2)
         cameraPreviewSurface.setRenderer(arCoreCameraRenderer)
         cameraPreviewSurface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        listenForScanVolumeTaps()
         setContentView(createCameraPreviewWithStatusOverlay())
     }
 
@@ -138,6 +148,8 @@ class ScanActivity : Activity() {
         showCameraStatusWithOpenCvWarningIfNeeded(R.string.starting_camera)
         cameraPreviewSurface.queueEvent {
             lastCameraTrackingStateReportedByGlThread = null
+            lastAnchorTrackingStateReportedByGlThread = null
+            scanVolumePlacement.clearPendingPlacementTap()
             arCoreCameraRenderer.resetForResume()
         }
         isCameraPreviewResumed = true
@@ -148,6 +160,8 @@ class ScanActivity : Activity() {
     private fun pauseCameraPreviewAndArCoreSession() {
         isCameraPreviewResumed = false
         isCameraTrackingReady = false
+        scanVolumeAnchorTrackingState = null
+        isAwaitingScanVolumePlacement = false
         updateScanCaptureControls()
         // The GL thread can still be inside Session.update() until the surface pauses.
         cameraPreviewSurface.onPause()
@@ -171,10 +185,68 @@ class ScanActivity : Activity() {
         }
     }
 
+    private fun listenForScanVolumeTaps() {
+        val scanVolumeGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(touchEvent: MotionEvent): Boolean = true
+
+            override fun onSingleTapUp(tapEvent: MotionEvent): Boolean {
+                cameraPreviewSurface.performClick()
+                queueScanVolumePlacementTap(ScanVolumeTap(tapEvent.x, tapEvent.y))
+                return true
+            }
+        })
+        cameraPreviewSurface.setOnTouchListener { _, touchEvent -> scanVolumeGestureDetector.onTouchEvent(touchEvent) }
+    }
+
+    private fun queueScanVolumePlacementTap(tap: ScanVolumeTap) {
+        if (!isCameraPreviewResumed || !isCameraTrackingReady || isAwaitingScanCommandResult) return
+        if (latestScanProgressFromGlThread?.isCapturing == true) return
+        isAwaitingScanVolumePlacement = true
+        updateScanCaptureControls()
+        cameraPreviewSurface.queueEvent { scanVolumePlacement.queuePlacementTap(tap) }
+    }
+
     private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
-        postCameraTrackingStatusIfChanged(arCoreFrame.camera.trackingState)
-        val updatedScanCaptureProgress = keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame) ?: return
+        val cameraTrackingState = arCoreFrame.camera.trackingState
+        postCameraTrackingStatusIfChanged(cameraTrackingState)
+        placeScanVolumeAtPendingTap(arCoreFrame, cameraTrackingState)
+
+        val anchorTrackingState = scanVolumePlacement.anchorTrackingState
+        postScanVolumeTrackingStatusIfChanged(anchorTrackingState)
+
+        val updatedScanCaptureProgress = updateCaptureForPlacedScanVolume(arCoreFrame, anchorTrackingState) ?: return
         runOnUiThread { applyScanCaptureProgressToControls(updatedScanCaptureProgress) }
+    }
+
+    private fun updateCaptureForPlacedScanVolume(
+        arCoreFrame: Frame,
+        anchorTrackingState: TrackingState?,
+    ): KeyframeScanProgress? {
+        if (!keyframeScanCapture.isCapturing) return null
+        if (anchorTrackingState == TrackingState.STOPPED) return keyframeScanCapture.finishScan()
+        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return null
+        return keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame, worldFromObjectPose)
+    }
+
+    private fun placeScanVolumeAtPendingTap(arCoreFrame: Frame, cameraTrackingState: TrackingState) {
+        val canPlaceScanVolume = cameraTrackingState == TrackingState.TRACKING && !keyframeScanCapture.isCapturing
+        val didPlaceScanVolume = scanVolumePlacement.placePendingTapOnHorizontalSurface(arCoreFrame, canPlaceScanVolume)
+            ?: return
+        runOnUiThread {
+            isAwaitingScanVolumePlacement = false
+            didLastScanVolumeTapMissSurface = !didPlaceScanVolume
+            updateScanCaptureControls()
+        }
+    }
+
+    private fun postScanVolumeTrackingStatusIfChanged(anchorTrackingState: TrackingState?) {
+        if (anchorTrackingState == lastAnchorTrackingStateReportedByGlThread) return
+        lastAnchorTrackingStateReportedByGlThread = anchorTrackingState
+        runOnUiThread {
+            if (!isCameraPreviewResumed) return@runOnUiThread
+            scanVolumeAnchorTrackingState = anchorTrackingState
+            updateScanCaptureControls()
+        }
     }
 
     private fun postCameraTrackingStatusIfChanged(cameraTrackingState: TrackingState) {
@@ -197,7 +269,7 @@ class ScanActivity : Activity() {
     private fun queueStartOrFinishScan() {
         if (!isCameraPreviewResumed || isAwaitingScanCommandResult) return
         val shouldFinishCurrentScan = latestScanProgressFromGlThread?.isCapturing == true
-        if (!shouldFinishCurrentScan && !isCameraTrackingReady) return
+        if (!shouldFinishCurrentScan && (!canStartScan() || isAwaitingScanVolumePlacement)) return
 
         isAwaitingScanCommandResult = true
         updateScanCaptureControls()
@@ -205,11 +277,16 @@ class ScanActivity : Activity() {
             val updatedScanCaptureProgress = if (shouldFinishCurrentScan) {
                 keyframeScanCapture.finishScan()
             } else {
-                keyframeScanCapture.startNewScan()
+                scanVolumePlacement.snapshotTrackedScanVolume()?.let(keyframeScanCapture::startNewScan)
             }
             runOnUiThread {
                 isAwaitingScanCommandResult = false
-                applyScanCaptureProgressToControls(updatedScanCaptureProgress)
+                if (updatedScanCaptureProgress != null) {
+                    if (updatedScanCaptureProgress.isCapturing) didLastScanVolumeTapMissSurface = false
+                    applyScanCaptureProgressToControls(updatedScanCaptureProgress)
+                } else {
+                    updateScanCaptureControls()
+                }
             }
         }
     }
@@ -221,15 +298,16 @@ class ScanActivity : Activity() {
 
     private fun updateScanCaptureControls() {
         val scanCaptureProgress = latestScanProgressFromGlThread
+        updateScanVolumeInstructions(isScanCapturing = scanCaptureProgress?.isCapturing == true)
         updateScanCaptureActionButton(scanCaptureProgress)
         updateScanProgressText(scanCaptureProgress)
     }
 
     private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
-        val shouldShowScanCaptureAction = isCameraPreviewResumed && (isCameraTrackingReady || isScanCapturing)
+        val shouldShowScanCaptureAction = isCameraPreviewResumed && (canStartScan() || isScanCapturing)
         scanCaptureActionButton.visibility = if (shouldShowScanCaptureAction) View.VISIBLE else View.GONE
-        scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult
+        scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement
         scanCaptureActionButton.setText(
             when {
                 isScanCapturing -> R.string.finish_scan
@@ -237,6 +315,27 @@ class ScanActivity : Activity() {
                 else -> R.string.start_new_scan
             },
         )
+    }
+
+    private fun canStartScan(): Boolean =
+        isCameraTrackingReady && scanVolumeAnchorTrackingState == TrackingState.TRACKING
+
+    private fun updateScanVolumeInstructions(isScanCapturing: Boolean) {
+        val scanVolumeInstructionsResourceId = when {
+            !isCameraPreviewResumed || !isCameraTrackingReady -> null
+            scanVolumeAnchorTrackingState == TrackingState.PAUSED -> R.string.scan_volume_tracking_paused
+            isScanCapturing -> null
+            didLastScanVolumeTapMissSurface -> R.string.scan_volume_surface_not_found
+            scanVolumeAnchorTrackingState == TrackingState.TRACKING -> R.string.scan_volume_placed
+            else -> R.string.place_scan_volume
+        }
+        if (scanVolumeInstructionsResourceId == null) {
+            scanVolumeInstructionsTextView.visibility = View.GONE
+            return
+        }
+
+        scanVolumeInstructionsTextView.setText(scanVolumeInstructionsResourceId)
+        scanVolumeInstructionsTextView.visibility = View.VISIBLE
     }
 
     private fun updateScanProgressText(scanCaptureProgress: KeyframeScanProgress?) {
@@ -302,6 +401,10 @@ class ScanActivity : Activity() {
     private fun createCameraPreviewWithStatusOverlay(): FrameLayout {
         cameraStatusTextView = TextView(this).apply { setTextColor(Color.WHITE) }
         cameraStatusActionButton = Button(this).apply { visibility = View.GONE }
+        scanVolumeInstructionsTextView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            visibility = View.GONE
+        }
         scanProgressTextView = TextView(this).apply {
             setTextColor(Color.WHITE)
             visibility = View.GONE
@@ -322,6 +425,7 @@ class ScanActivity : Activity() {
             )
             addView(cameraStatusTextView)
             addView(cameraStatusActionButton)
+            addView(scanVolumeInstructionsTextView)
             addView(scanProgressTextView)
             addView(scanCaptureActionButton)
         }
