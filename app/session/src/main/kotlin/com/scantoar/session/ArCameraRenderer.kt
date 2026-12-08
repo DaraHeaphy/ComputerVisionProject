@@ -1,6 +1,6 @@
 package com.scantoar.session
 
-import android.opengl.GLES20 as Gl
+import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
@@ -15,59 +15,59 @@ internal class ArCameraRenderer(
     private val onFrame: (Frame) -> Unit,
     private val onCameraUnavailable: (CameraNotAvailableException) -> Unit,
 ) : GLSurfaceView.Renderer {
-    private val cameraBackground = CameraBackgroundRenderer()
-    private var viewportWidth = 0
-    private var viewportHeight = 0
-    private var appliedDisplayRotation: Int? = null
-    private var sessionWithBoundTexture: Session? = null
-    private var cameraUpdateFailed = false
+    private val cameraBackgroundRenderer = CameraBackgroundRenderer()
+    private var viewportWidthPixels = 0
+    private var viewportHeightPixels = 0
+    private var displayRotationAppliedToArCore: Int? = null
+    private var arCoreSessionWithBoundCameraTexture: Session? = null
+    private var hasLostCameraAccess = false
 
     fun resetForResume() {
-        sessionWithBoundTexture = null
-        appliedDisplayRotation = null
-        cameraUpdateFailed = false
+        arCoreSessionWithBoundCameraTexture = null
+        displayRotationAppliedToArCore = null
+        hasLostCameraAccess = false
     }
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        Gl.glClearColor(0f, 0f, 0f, 1f)
-        cameraBackground.initialize()
-        sessionWithBoundTexture = null
+    override fun onSurfaceCreated(unusedGl: GL10?, unusedEglConfig: EGLConfig?) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        cameraBackgroundRenderer.initialize()
+        arCoreSessionWithBoundCameraTexture = null
     }
 
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-        Gl.glViewport(0, 0, width, height)
-        viewportWidth = width
-        viewportHeight = height
-        appliedDisplayRotation = null
+    override fun onSurfaceChanged(unusedGl: GL10?, widthPixels: Int, heightPixels: Int) {
+        GLES20.glViewport(0, 0, widthPixels, heightPixels)
+        viewportWidthPixels = widthPixels
+        viewportHeightPixels = heightPixels
+        displayRotationAppliedToArCore = null
     }
 
-    override fun onDrawFrame(gl: GL10?) {
-        Gl.glClear(Gl.GL_COLOR_BUFFER_BIT or Gl.GL_DEPTH_BUFFER_BIT)
+    override fun onDrawFrame(unusedGl: GL10?) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        val session = sessionController.runningSession ?: return
-        if (cameraUpdateFailed || viewportWidth == 0 || viewportHeight == 0) return
+        val runningArCoreSession = sessionController.runningSession ?: return
+        if (hasLostCameraAccess || viewportWidthPixels == 0 || viewportHeightPixels == 0) return
 
-        if (sessionWithBoundTexture !== session) {
-            session.setCameraTextureName(cameraBackground.cameraTextureId)
-            sessionWithBoundTexture = session
+        if (arCoreSessionWithBoundCameraTexture !== runningArCoreSession) {
+            runningArCoreSession.setCameraTextureName(cameraBackgroundRenderer.cameraTextureId)
+            arCoreSessionWithBoundCameraTexture = runningArCoreSession
         }
 
-        val rotation = displayRotation()
-        if (rotation != appliedDisplayRotation) {
-            session.setDisplayGeometry(rotation, viewportWidth, viewportHeight)
-            appliedDisplayRotation = rotation
+        val currentDisplayRotation = displayRotation()
+        if (currentDisplayRotation != displayRotationAppliedToArCore) {
+            runningArCoreSession.setDisplayGeometry(currentDisplayRotation, viewportWidthPixels, viewportHeightPixels)
+            displayRotationAppliedToArCore = currentDisplayRotation
         }
 
-        val frame = try {
-            session.update()
-        } catch (exception: CameraNotAvailableException) {
-            cameraUpdateFailed = true
-            onCameraUnavailable(exception)
+        val arCoreFrame = try {
+            runningArCoreSession.update()
+        } catch (cameraUnavailableException: CameraNotAvailableException) {
+            hasLostCameraAccess = true
+            onCameraUnavailable(cameraUnavailableException)
             return
         }
 
-        if (frame.timestamp == 0L) return
-        cameraBackground.draw(frame)
-        onFrame(frame)
+        if (arCoreFrame.timestamp == 0L) return
+        cameraBackgroundRenderer.draw(arCoreFrame)
+        onFrame(arCoreFrame)
     }
 }
