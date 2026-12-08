@@ -4,23 +4,23 @@ import org.opencv.core.Core
 import org.opencv.core.MatOfDMatch
 import org.opencv.features2d.BFMatcher
 
-data class KeypointMatch(
+internal data class KeypointMatch(
     val keypointIndexInImageA: Int,
     val keypointIndexInImageB: Int,
     val descriptorHammingDistance: Float,
 )
 
-class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = FrontEndParameters()) {
+internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = FrontEndParameters()) {
     private val bruteForceHammingMatcher: BFMatcher = BFMatcher.create(Core.NORM_HAMMING, false)
 
     fun findOneToOneRatioTestMatches(
         keypointsInImageA: DetectedKeypoints,
         keypointsInImageB: DetectedKeypoints,
     ): List<KeypointMatch> {
-        val ratioTestNeedsTwoCandidates = 2
-        if (keypointsInImageA.keypointCount < ratioTestNeedsTwoCandidates || keypointsInImageB.keypointCount < ratioTestNeedsTwoCandidates) {
-            return emptyList()
-        }
+        val bothImagesHaveEnoughKeypointsForRatioTest =
+            keypointsInImageA.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT &&
+                keypointsInImageB.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT
+        if (!bothImagesHaveEnoughKeypointsForRatioTest) return emptyList()
         val matchesPassingRatioTest = keepMatchesPassingLoweRatioTest(keypointsInImageA, keypointsInImageB)
         return keepOnlyClosestMatchPerKeypointInImageB(matchesPassingRatioTest)
     }
@@ -38,14 +38,14 @@ class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = Fr
             keypointsInImageA.orbDescriptors,
             keypointsInImageB.orbDescriptors,
             twoNearestCandidatesPerKeypointInA,
-            2,
+            NEAREST_CANDIDATES_PER_KEYPOINT,
         )
 
         val matchesPassingRatioTest = ArrayList<KeypointMatch>()
         for (candidatesMat in twoNearestCandidatesPerKeypointInA) {
             val nearestAndSecondNearest = candidatesMat.toArray()
             candidatesMat.release()
-            if (nearestAndSecondNearest.size < 2) continue
+            if (nearestAndSecondNearest.size < NEAREST_CANDIDATES_PER_KEYPOINT) continue
             val nearestCandidate = nearestAndSecondNearest[0]
             val secondNearestCandidate = nearestAndSecondNearest[1]
             if (nearestCandidate.distance < parameters.loweRatioTestThreshold * secondNearestCandidate.distance) {
@@ -68,5 +68,9 @@ class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = Fr
             }
         }
         return closestMatchByKeypointIndexInImageB.values.sortedBy { match -> match.keypointIndexInImageA }
+    }
+
+    private companion object {
+        const val NEAREST_CANDIDATES_PER_KEYPOINT = 2
     }
 }

@@ -11,9 +11,6 @@ import org.opencv.imgproc.Imgproc
 import java.util.Random
 
 object SyntheticTestImages {
-    private val IDENTITY_POSE_COLUMN_MAJOR =
-        floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
-
     fun createRandomShapesTextureInBgrOrder(textureWidth: Int, textureHeight: Int, randomSeed: Long = 42): Mat {
         val greyBackground = Scalar(128.0, 128.0, 128.0)
         val texture = Mat(textureHeight, textureWidth, CvType.CV_8UC3, greyBackground)
@@ -40,25 +37,16 @@ object SyntheticTestImages {
     }
 
     fun convertBgrImageToKeyframe(imageInBgrOrder: Mat, keyframeId: Int): Keyframe {
-        val imageWidth = imageInBgrOrder.cols()
-        val imageHeight = imageInBgrOrder.rows()
-        val imageInRgbOrder = Mat()
-        Imgproc.cvtColor(imageInBgrOrder, imageInRgbOrder, Imgproc.COLOR_BGR2RGB)
-        val grayImage = Mat()
-        Imgproc.cvtColor(imageInBgrOrder, grayImage, Imgproc.COLOR_BGR2GRAY)
-        val rgbPlaneBytes = ByteArray(imageWidth * imageHeight * 3)
-        imageInRgbOrder.get(0, 0, rgbPlaneBytes)
-        val grayPlaneBytes = ByteArray(imageWidth * imageHeight)
-        grayImage.get(0, 0, grayPlaneBytes)
-        imageInRgbOrder.release()
-        grayImage.release()
+        val grayAndRgbPlanes = convertBgrMatToGrayAndRgbPlanes(imageInBgrOrder)
+        val imageWidth = grayAndRgbPlanes.imageWidth
+        val imageHeight = grayAndRgbPlanes.imageHeight
         return Keyframe(
             id = keyframeId,
             timestampNs = keyframeId.toLong(),
-            gray = grayPlaneBytes,
-            rgb = rgbPlaneBytes,
+            gray = grayAndRgbPlanes.grayPlaneBytes,
+            rgb = grayAndRgbPlanes.rgbPlaneBytes,
             intrinsics = Intrinsics(800f, 800f, imageWidth / 2f, imageHeight / 2f, imageWidth, imageHeight),
-            arWorldFromCamera = IDENTITY_POSE_COLUMN_MAJOR.copyOf(),
+            arWorldFromCamera = createIdentityPoseColumnMajor(),
         )
     }
 }

@@ -1,6 +1,6 @@
 package com.scantoar.sfm.frontend
 
-data class KeypointObservation(val keyframeId: Int, val keypointIndex: Int)
+internal data class KeypointObservation(val keyframeId: Int, val keypointIndex: Int)
 
 /**
  * Joins pairwise matches into tracks: all observations of one physical point across keyframes.
@@ -8,7 +8,7 @@ data class KeypointObservation(val keyframeId: Int, val keypointIndex: Int)
  * impossible (one point cannot appear twice in one image), so some match in it is wrong and
  * the whole track is dropped.
  */
-class KeypointTrackBuilder {
+internal class KeypointTrackBuilder {
     private val parentObservationInUnionFind = HashMap<KeypointObservation, KeypointObservation>()
 
     fun recordVerifiedMatch(observationInImageA: KeypointObservation, observationInImageB: KeypointObservation) {

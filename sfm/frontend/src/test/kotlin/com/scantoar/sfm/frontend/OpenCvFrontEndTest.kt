@@ -13,6 +13,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OpenCvFrontEndTest {
+    private data class PixelPosition(val column: Float, val row: Float)
+
+    private val laterKeyframesMatchedWithEachKeyframe = FrontEndParameters().laterKeyframesToMatchEachKeyframeWith
     private val firstKeyframeId = 10
     private val sidewaysStepMetres = 0.08
     private val yawStepRadians = -0.03
@@ -31,9 +34,7 @@ class OpenCvFrontEndTest {
         scene.posterPixelToImagePixelHomography(sidewaysStepMetres * shotIndex, yawStepRadians * shotIndex)
 
     private fun renderShots(shotCount: Int): List<Keyframe> = (0 until shotCount).map { shotIndex ->
-        scene.renderKeyframe(
-            homographyOfShot(shotIndex), firstKeyframeId + shotIndex
-        )
+        scene.renderKeyframe(homographyOfShot(shotIndex), firstKeyframeId + shotIndex)
     }
 
     @Test
@@ -62,7 +63,10 @@ class OpenCvFrontEndTest {
                 totalCorrespondences++
             }
         }
-        println("correspondences within $allowedPositionErrorPixels px: $correspondencesWithinAllowedError / $totalCorrespondences")
+        println(
+            "correspondences within $allowedPositionErrorPixels px: " +
+                "$correspondencesWithinAllowedError / $totalCorrespondences",
+        )
         assertTrue(totalCorrespondences > 0)
         assertTrue(correspondencesWithinAllowedError >= 0.97 * totalCorrespondences)
     }
@@ -71,7 +75,7 @@ class OpenCvFrontEndTest {
     fun aTrackIdAlwaysNamesTheSamePixelWithinOneKeyframe() {
         val verifiedPairs = OpenCvFrontEnd().match(renderShots(shotCount = 4))
 
-        val pixelByTrackIdAndKeyframeId = HashMap<Pair<Int, Int>, Pair<Float, Float>>()
+        val pixelByTrackIdAndKeyframeId = HashMap<Pair<Int, Int>, PixelPosition>()
         for (verifiedPair in verifiedPairs) {
             for (correspondenceIndex in verifiedPair.trackIds.indices) {
                 val trackId = verifiedPair.trackIds[correspondenceIndex]
@@ -90,7 +94,7 @@ class OpenCvFrontEndTest {
     }
 
     @Test
-    fun overlappingNeighboursAreAcceptedAndEachKeyframeIsOnlyMatchedWithItsNextThree() {
+    fun overlappingNeighboursAreAcceptedAndEachKeyframeIsOnlyMatchedWithItsConfiguredNextNeighbours() {
         val keyframes = renderShots(shotCount = 5)
 
         val statisticsPerKeyframePair =
@@ -99,9 +103,8 @@ class OpenCvFrontEndTest {
         val matchedKeyframeIdPairs =
             statisticsPerKeyframePair.map { statistics -> statistics.keyframeIdA to statistics.keyframeIdB }
         val expectedKeyframeIdPairs = keyframes.indices.flatMap { indexOfA ->
-            (indexOfA + 1..minOf(
-                indexOfA + 3, keyframes.lastIndex
-            )).map { indexOfB -> keyframes[indexOfA].id to keyframes[indexOfB].id }
+            val indexOfLastNeighbour = minOf(indexOfA + laterKeyframesMatchedWithEachKeyframe, keyframes.lastIndex)
+            (indexOfA + 1..indexOfLastNeighbour).map { indexOfB -> keyframes[indexOfA].id to keyframes[indexOfB].id }
         }
         assertEquals(expectedKeyframeIdPairs, matchedKeyframeIdPairs)
 
@@ -163,9 +166,14 @@ class OpenCvFrontEndTest {
     }
 
     private fun pixelsOfCorrespondence(
-        verifiedPair: VerifiedPair, correspondenceIndex: Int
-    ): List<Pair<Int, Pair<Float, Float>>> = listOf(
-        verifiedPair.keyframeA to (verifiedPair.pixelsA[2 * correspondenceIndex] to verifiedPair.pixelsA[2 * correspondenceIndex + 1]),
-        verifiedPair.keyframeB to (verifiedPair.pixelsB[2 * correspondenceIndex] to verifiedPair.pixelsB[2 * correspondenceIndex + 1]),
+        verifiedPair: VerifiedPair,
+        correspondenceIndex: Int,
+    ): List<Pair<Int, PixelPosition>> = listOf(
+        verifiedPair.keyframeA to PixelPosition(
+            verifiedPair.pixelsA[2 * correspondenceIndex], verifiedPair.pixelsA[2 * correspondenceIndex + 1],
+        ),
+        verifiedPair.keyframeB to PixelPosition(
+            verifiedPair.pixelsB[2 * correspondenceIndex], verifiedPair.pixelsB[2 * correspondenceIndex + 1],
+        ),
     )
 }

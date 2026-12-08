@@ -29,6 +29,7 @@ class ModelTwistAndPinchGestures(context: Context) {
     private var accumulatedPinchScaleFactor = 1f
     private var angleBetweenTwoFingersAtLastEventRadians: Float? = null
     private var currentTouchSequenceHadTwoFingers = false
+    private val anchorFromModelMatrixScratch = FloatArray(16)
 
     private val pinchScaleDetector = ScaleGestureDetector(
         context,
@@ -82,8 +83,6 @@ class ModelTwistAndPinchGestures(context: Context) {
         writeAnchorFromModelMatrix(anchorFromModelMatrixScratch)
         Matrix.multiplyMM(destinationWorldFromModelMatrix, 0, worldFromAnchorMatrix, 0, anchorFromModelMatrixScratch, 0)
     }
-
-    private val anchorFromModelMatrixScratch = FloatArray(16)
 
     private fun applyPinchScaleFactorSnappingToMeasuredSize(pinchScaleFactorSinceLastEvent: Float) {
         accumulatedPinchScaleFactor = (accumulatedPinchScaleFactor * pinchScaleFactorSinceLastEvent).coerceIn(

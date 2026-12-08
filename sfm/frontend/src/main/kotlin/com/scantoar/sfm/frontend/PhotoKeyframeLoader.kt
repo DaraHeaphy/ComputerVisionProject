@@ -16,12 +16,6 @@ import java.io.IOException
  */
 object PhotoKeyframeLoader {
     private val SUPPORTED_PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png")
-    private val IDENTITY_POSE_COLUMN_MAJOR = floatArrayOf(
-        1f, 0f, 0f, 0f,
-        0f, 1f, 0f, 0f,
-        0f, 0f, 1f, 0f,
-        0f, 0f, 0f, 1f,
-    )
     private const val ONE_SECOND_IN_NANOSECONDS = 1_000_000_000L
     private const val DIGITS_TO_PAD_NUMBERS_TO = 20
 
@@ -36,13 +30,9 @@ object PhotoKeyframeLoader {
                 ?: throw IOException("Cannot list $photoDirectory")
         if (photoFilesSortedByName.isEmpty()) throw IOException("No photos in $photoDirectory")
 
-        val keyframes = ArrayList<Keyframe>()
-        for ((keyframeId, photoFile) in photoFilesSortedByName.withIndex()) {
-            keyframes += loadPhotoAsKeyframe(
-                photoFile, keyframeId, maximumLongerSidePixels, focalLengthAsFractionOfLongerSide
-            )
+        return photoFilesSortedByName.mapIndexed { keyframeId, photoFile ->
+            loadPhotoAsKeyframe(photoFile, keyframeId, maximumLongerSidePixels, focalLengthAsFractionOfLongerSide)
         }
-        return keyframes
     }
 
     private fun loadPhotoAsKeyframe(
@@ -51,47 +41,36 @@ object PhotoKeyframeLoader {
         maximumLongerSidePixels: Int,
         focalLengthAsFractionOfLongerSide: Float,
     ): Keyframe {
-        val photoInBgrOrder = Imgcodecs.imread(photoFile.absolutePath, Imgcodecs.IMREAD_COLOR)
-        val matsToRelease = arrayListOf(photoInBgrOrder)
-        val imageWidth: Int
-        val imageHeight: Int
-        val rgbPlaneBytes: ByteArray
-        val grayPlaneBytes: ByteArray
-        try {
+        val grayAndRgbPlanes = useMatsThenRelease {
+            val photoInBgrOrder = releaseLater(Imgcodecs.imread(photoFile.absolutePath, Imgcodecs.IMREAD_COLOR))
             if (photoInBgrOrder.empty()) throw IOException("Cannot decode ${photoFile.name}")
-            val resizedPhotoInBgrOrder = shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels)
-            matsToRelease += resizedPhotoInBgrOrder
-            imageWidth = resizedPhotoInBgrOrder.cols()
-            imageHeight = resizedPhotoInBgrOrder.rows()
-
-            val photoInRgbOrder = Mat().also { matsToRelease += it }
-            Imgproc.cvtColor(resizedPhotoInBgrOrder, photoInRgbOrder, Imgproc.COLOR_BGR2RGB)
-            val grayPhoto = Mat().also { matsToRelease += it }
-            Imgproc.cvtColor(resizedPhotoInBgrOrder, grayPhoto, Imgproc.COLOR_BGR2GRAY)
-
-            rgbPlaneBytes = ByteArray(imageWidth * imageHeight * 3)
-            photoInRgbOrder.get(0, 0, rgbPlaneBytes)
-            grayPlaneBytes = ByteArray(imageWidth * imageHeight)
-            grayPhoto.get(0, 0, grayPlaneBytes)
-        } finally {
-            matsToRelease.distinct().forEach { mat -> mat.release() }
+            val resizedPhotoInBgrOrder = releaseLater(shrinkSoLongerSideIsAtMost(photoInBgrOrder, maximumLongerSidePixels))
+            convertBgrMatToGrayAndRgbPlanes(resizedPhotoInBgrOrder)
         }
-
-        val guessedFocalLengthPixels = focalLengthAsFractionOfLongerSide * maxOf(imageWidth, imageHeight)
         return Keyframe(
             id = keyframeId,
             timestampNs = keyframeId * ONE_SECOND_IN_NANOSECONDS,
-            gray = grayPlaneBytes,
-            rgb = rgbPlaneBytes,
-            intrinsics = Intrinsics(
-                fx = guessedFocalLengthPixels,
-                fy = guessedFocalLengthPixels,
-                cx = imageWidth / 2f,
-                cy = imageHeight / 2f,
-                width = imageWidth,
-                height = imageHeight,
-            ),
-            arWorldFromCamera = IDENTITY_POSE_COLUMN_MAJOR.copyOf(),
+            gray = grayAndRgbPlanes.grayPlaneBytes,
+            rgb = grayAndRgbPlanes.rgbPlaneBytes,
+            intrinsics = guessIntrinsicsWithCentredPrincipalPoint(grayAndRgbPlanes, focalLengthAsFractionOfLongerSide),
+            arWorldFromCamera = createIdentityPoseColumnMajor(),
+        )
+    }
+
+    private fun guessIntrinsicsWithCentredPrincipalPoint(
+        grayAndRgbPlanes: GrayAndRgbPlanes,
+        focalLengthAsFractionOfLongerSide: Float,
+    ): Intrinsics {
+        val imageWidth = grayAndRgbPlanes.imageWidth
+        val imageHeight = grayAndRgbPlanes.imageHeight
+        val guessedFocalLengthPixels = focalLengthAsFractionOfLongerSide * maxOf(imageWidth, imageHeight)
+        return Intrinsics(
+            fx = guessedFocalLengthPixels,
+            fy = guessedFocalLengthPixels,
+            cx = imageWidth / 2f,
+            cy = imageHeight / 2f,
+            width = imageWidth,
+            height = imageHeight,
         )
     }
 

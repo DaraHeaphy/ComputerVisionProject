@@ -2,26 +2,11 @@ package com.scantoar.storage
 
 import com.scantoar.shared.PoseSource
 import com.scantoar.shared.ReconstructionReport
-import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.ScannedModel
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.CRC32
-
-class ModelFileFormatException(message: String) : Exception(message)
-
-class SavedScan(
-    val model: ScannedModel,
-    val reconstructionReport: ReconstructionReport?,
-    val createdAtEpochMilliseconds: Long,
-) {
-    constructor(reconstructionResult: ReconstructionResult, createdAtEpochMilliseconds: Long) : this(
-        reconstructionResult.model,
-        reconstructionResult.report,
-        createdAtEpochMilliseconds
-    )
-}
 
 /**
  * Binary layout, version 1, big-endian:
@@ -29,7 +14,7 @@ class SavedScan(
  *   float[3n] vertices | float[3n] colours | [float[3n] normals] | [int[] triangle indices] | [report]
  *   int CRC32 of every preceding byte
  */
-object ScannedModelBinaryCodec {
+internal object ScannedModelBinaryCodec {
     const val CURRENT_FILE_FORMAT_VERSION = 1
     const val MAXIMUM_VERTEX_COUNT = 5_000_000
     const val MAXIMUM_TRIANGLE_INDEX_COUNT = 30_000_000
@@ -44,39 +29,49 @@ object ScannedModelBinaryCodec {
     private const val HAS_RECONSTRUCTION_REPORT_FLAG = 4
 
     fun encodeSavedScanToBytes(savedScan: SavedScan): ByteArray {
-        val model = savedScan.model
-        validateModelAgainstContract(model)
-        val triangleIndices = model.indices
-        val vertexNormals = model.normals
-        val reconstructionReport = savedScan.reconstructionReport
-
-        var optionalSectionFlags = 0
-        if (triangleIndices != null) optionalSectionFlags = optionalSectionFlags or HAS_TRIANGLE_INDICES_FLAG
-        if (vertexNormals != null) optionalSectionFlags = optionalSectionFlags or HAS_NORMALS_FLAG
-        if (reconstructionReport != null) optionalSectionFlags = optionalSectionFlags or HAS_RECONSTRUCTION_REPORT_FLAG
-
-        val contentByteCount =
-            HEADER_BYTE_COUNT + Float.SIZE_BYTES * (model.vertices.size + model.colors.size + (vertexNormals?.size
-                ?: 0)) + Int.SIZE_BYTES * (triangleIndices?.size
-                ?: 0) + (if (reconstructionReport != null) RECONSTRUCTION_REPORT_BYTE_COUNT else 0)
+        validateModelAgainstContract(savedScan.model)
+        val contentByteCount = countEncodedBytesBeforeChecksum(savedScan)
         val fileBuffer = ByteBuffer.allocate(contentByteCount + CHECKSUM_BYTE_COUNT).order(ByteOrder.BIG_ENDIAN)
 
-        fileBuffer.put(FILE_SIGNATURE_BYTES)
-        fileBuffer.putShort(CURRENT_FILE_FORMAT_VERSION.toShort())
-        fileBuffer.putShort(optionalSectionFlags.toShort())
-        fileBuffer.putLong(savedScan.createdAtEpochMilliseconds)
-        fileBuffer.putInt(model.vertices.size / 3)
-        fileBuffer.putInt(triangleIndices?.size ?: 0)
-        putFloatsInBulk(fileBuffer, model.vertices)
-        putFloatsInBulk(fileBuffer, model.colors)
-        if (vertexNormals != null) putFloatsInBulk(fileBuffer, vertexNormals)
-        if (triangleIndices != null) putIntsInBulk(fileBuffer, triangleIndices)
-        if (reconstructionReport != null) writeReconstructionReport(fileBuffer, reconstructionReport)
+        writeFileHeader(fileBuffer, savedScan)
+        writeModelAndReport(fileBuffer, savedScan)
 
         val checksumOfPrecedingBytes = CRC32()
         checksumOfPrecedingBytes.update(fileBuffer.array(), 0, contentByteCount)
         fileBuffer.putInt(checksumOfPrecedingBytes.value.toInt())
         return fileBuffer.array()
+    }
+
+    private fun countEncodedBytesBeforeChecksum(savedScan: SavedScan): Int {
+        val model = savedScan.model
+        val floatCount = model.vertices.size + model.colors.size + (model.normals?.size ?: 0)
+        val triangleIndexCount = model.indices?.size ?: 0
+        val reportByteCount = if (savedScan.reconstructionReport != null) RECONSTRUCTION_REPORT_BYTE_COUNT else 0
+        return HEADER_BYTE_COUNT + Float.SIZE_BYTES * floatCount + Int.SIZE_BYTES * triangleIndexCount + reportByteCount
+    }
+
+    private fun writeFileHeader(fileBuffer: ByteBuffer, savedScan: SavedScan) {
+        var optionalSectionFlags = 0
+        if (savedScan.model.indices != null) optionalSectionFlags = optionalSectionFlags or HAS_TRIANGLE_INDICES_FLAG
+        if (savedScan.model.normals != null) optionalSectionFlags = optionalSectionFlags or HAS_NORMALS_FLAG
+        if (savedScan.reconstructionReport != null) {
+            optionalSectionFlags = optionalSectionFlags or HAS_RECONSTRUCTION_REPORT_FLAG
+        }
+        fileBuffer.put(FILE_SIGNATURE_BYTES)
+        fileBuffer.putShort(CURRENT_FILE_FORMAT_VERSION.toShort())
+        fileBuffer.putShort(optionalSectionFlags.toShort())
+        fileBuffer.putLong(savedScan.createdAtEpochMilliseconds)
+        fileBuffer.putInt(savedScan.model.vertices.size / 3)
+        fileBuffer.putInt(savedScan.model.indices?.size ?: 0)
+    }
+
+    private fun writeModelAndReport(fileBuffer: ByteBuffer, savedScan: SavedScan) {
+        val model = savedScan.model
+        putFloatsInBulk(fileBuffer, model.vertices)
+        putFloatsInBulk(fileBuffer, model.colors)
+        model.normals?.let { vertexNormals -> putFloatsInBulk(fileBuffer, vertexNormals) }
+        model.indices?.let { triangleIndices -> putIntsInBulk(fileBuffer, triangleIndices) }
+        savedScan.reconstructionReport?.let { reconstructionReport -> writeReconstructionReport(fileBuffer, reconstructionReport) }
     }
 
     /** @throws ModelFileFormatException for foreign, corrupted, truncated, oversized or invalid files. */

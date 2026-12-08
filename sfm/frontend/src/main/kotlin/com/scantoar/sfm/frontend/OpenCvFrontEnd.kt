@@ -83,33 +83,46 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
                 keyframesInCaptureOrder.lastIndex,
             )
             for (indexOfKeyframeB in indexOfKeyframeA + 1..indexOfLastNeighbour) {
-                val keypointsInImageA = detectedKeypointsPerKeyframe[indexOfKeyframeA]
-                val keypointsInImageB = detectedKeypointsPerKeyframe[indexOfKeyframeB]
-                val matchesPassingRatioTest =
-                    descriptorMatcher.findOneToOneRatioTestMatches(keypointsInImageA, keypointsInImageB)
-                val matchesConsistentWithCameraMotion =
-                    essentialMatrixVerifier.keepMatchesConsistentWithOneCameraMotion(
-                        matchesPassingRatioTest,
-                        keypointsInImageA, keyframesInCaptureOrder[indexOfKeyframeA].intrinsics,
-                        keypointsInImageB, keyframesInCaptureOrder[indexOfKeyframeB].intrinsics,
-                    )
-                for (match in matchesConsistentWithCameraMotion) {
-                    trackBuilder.recordVerifiedMatch(
-                        KeypointObservation(keypointsInImageA.keyframeId, match.keypointIndexInImageA),
-                        KeypointObservation(keypointsInImageB.keyframeId, match.keypointIndexInImageB),
-                    )
-                }
-                verifiedKeyframePairs += VerifiedKeyframePair(
-                    keypointsInImageA,
-                    keypointsInImageB,
-                    matchesConsistentWithCameraMotion,
-                    matchesPassingRatioTest.size,
+                val verifiedKeyframePair = matchAndVerifyOneKeyframePair(
+                    keyframesInCaptureOrder[indexOfKeyframeA], detectedKeypointsPerKeyframe[indexOfKeyframeA],
+                    keyframesInCaptureOrder[indexOfKeyframeB], detectedKeypointsPerKeyframe[indexOfKeyframeB],
                 )
+                recordMatchesInTrackBuilder(verifiedKeyframePair, trackBuilder)
+                verifiedKeyframePairs += verifiedKeyframePair
                 processedKeyframePairCount++
                 reportProgressFraction(processedKeyframePairCount.toFloat() / maxOf(totalKeyframePairCount, 1))
             }
         }
         return verifiedKeyframePairs
+    }
+
+    private fun matchAndVerifyOneKeyframePair(
+        keyframeA: Keyframe,
+        keypointsInImageA: DetectedKeypoints,
+        keyframeB: Keyframe,
+        keypointsInImageB: DetectedKeypoints,
+    ): VerifiedKeyframePair {
+        val matchesPassingRatioTest = descriptorMatcher.findOneToOneRatioTestMatches(keypointsInImageA, keypointsInImageB)
+        val matchesConsistentWithCameraMotion = essentialMatrixVerifier.keepMatchesConsistentWithOneCameraMotion(
+            matchesPassingRatioTest,
+            keypointsInImageA, keyframeA.intrinsics,
+            keypointsInImageB, keyframeB.intrinsics,
+        )
+        return VerifiedKeyframePair(
+            keypointsInImageA,
+            keypointsInImageB,
+            matchesConsistentWithCameraMotion,
+            matchesPassingRatioTest.size,
+        )
+    }
+
+    private fun recordMatchesInTrackBuilder(verifiedKeyframePair: VerifiedKeyframePair, trackBuilder: KeypointTrackBuilder) {
+        for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
+            trackBuilder.recordVerifiedMatch(
+                KeypointObservation(verifiedKeyframePair.keypointsInImageA.keyframeId, match.keypointIndexInImageA),
+                KeypointObservation(verifiedKeyframePair.keypointsInImageB.keyframeId, match.keypointIndexInImageB),
+            )
+        }
     }
 
     private fun buildResultKeepingOnlyMatchesInConsistentTracks(
@@ -120,48 +133,59 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         val statisticsPerKeyframePair = ArrayList<KeyframePairMatchingStatistics>()
 
         for (verifiedKeyframePair in verifiedKeyframePairs) {
-            val keypointsInImageA = verifiedKeyframePair.keypointsInImageA
-            val keypointsInImageB = verifiedKeyframePair.keypointsInImageB
-            val matchedPixelCoordinatesInA = ArrayList<Float>()
-            val matchedPixelCoordinatesInB = ArrayList<Float>()
-            val trackIdPerMatch = ArrayList<Int>()
-
-            for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
-                // Both ends of a match always share a track, so looking up image A's end is enough.
-                val trackId = trackIdByObservation[
-                    KeypointObservation(keypointsInImageA.keyframeId, match.keypointIndexInImageA),
-                ] ?: continue
-                matchedPixelCoordinatesInA += keypointsInImageA.pixelColumnOfKeypoint(match.keypointIndexInImageA)
-                matchedPixelCoordinatesInA += keypointsInImageA.pixelRowOfKeypoint(match.keypointIndexInImageA)
-                matchedPixelCoordinatesInB += keypointsInImageB.pixelColumnOfKeypoint(match.keypointIndexInImageB)
-                matchedPixelCoordinatesInB += keypointsInImageB.pixelRowOfKeypoint(match.keypointIndexInImageB)
-                trackIdPerMatch += trackId
-            }
-
-            val pairAccepted = trackIdPerMatch.size >= parameters.minimumVerifiedMatchesToAcceptPair
-            if (pairAccepted) {
-                verifiedPairsForBackEnd += VerifiedPair(
-                    keyframeA = keypointsInImageA.keyframeId,
-                    keyframeB = keypointsInImageB.keyframeId,
-                    pixelsA = matchedPixelCoordinatesInA.toFloatArray(),
-                    pixelsB = matchedPixelCoordinatesInB.toFloatArray(),
-                    trackIds = trackIdPerMatch.toIntArray(),
-                )
-            }
-            statisticsPerKeyframePair += KeyframePairMatchingStatistics(
-                keyframeIdA = keypointsInImageA.keyframeId,
-                keyframeIdB = keypointsInImageB.keyframeId,
-                keypointCountInA = keypointsInImageA.keypointCount,
-                keypointCountInB = keypointsInImageB.keypointCount,
-                matchesPassingRatioTest = verifiedKeyframePair.matchesPassingRatioTestCount,
-                matchesConsistentWithCameraMotion = verifiedKeyframePair.matchesConsistentWithCameraMotion.size,
-                matchesInConsistentTracks = trackIdPerMatch.size,
-                pairAccepted = pairAccepted,
-            )
+            val pairKeptInConsistentTracks = keepOnlyMatchesInConsistentTracks(verifiedKeyframePair, trackIdByObservation)
+            val pairAccepted = pairKeptInConsistentTracks.trackIds.size >= parameters.minimumVerifiedMatchesToAcceptPair
+            if (pairAccepted) verifiedPairsForBackEnd += pairKeptInConsistentTracks
+            statisticsPerKeyframePair += collectPairStatistics(verifiedKeyframePair, pairKeptInConsistentTracks, pairAccepted)
         }
         val consistentTrackCount = trackIdByObservation.values.toSet().size
         return FrontEndResultWithStatistics(verifiedPairsForBackEnd, statisticsPerKeyframePair, consistentTrackCount)
     }
+
+    private fun keepOnlyMatchesInConsistentTracks(
+        verifiedKeyframePair: VerifiedKeyframePair,
+        trackIdByObservation: Map<KeypointObservation, Int>,
+    ): VerifiedPair {
+        val keypointsInImageA = verifiedKeyframePair.keypointsInImageA
+        val keypointsInImageB = verifiedKeyframePair.keypointsInImageB
+        val matchedPixelCoordinatesInA = ArrayList<Float>()
+        val matchedPixelCoordinatesInB = ArrayList<Float>()
+        val trackIdPerMatch = ArrayList<Int>()
+
+        for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
+            // Both ends of a match always share a track, so looking up image A's end is enough.
+            val trackId = trackIdByObservation[
+                KeypointObservation(keypointsInImageA.keyframeId, match.keypointIndexInImageA),
+            ] ?: continue
+            matchedPixelCoordinatesInA += keypointsInImageA.pixelColumnOfKeypoint(match.keypointIndexInImageA)
+            matchedPixelCoordinatesInA += keypointsInImageA.pixelRowOfKeypoint(match.keypointIndexInImageA)
+            matchedPixelCoordinatesInB += keypointsInImageB.pixelColumnOfKeypoint(match.keypointIndexInImageB)
+            matchedPixelCoordinatesInB += keypointsInImageB.pixelRowOfKeypoint(match.keypointIndexInImageB)
+            trackIdPerMatch += trackId
+        }
+        return VerifiedPair(
+            keyframeA = keypointsInImageA.keyframeId,
+            keyframeB = keypointsInImageB.keyframeId,
+            pixelsA = matchedPixelCoordinatesInA.toFloatArray(),
+            pixelsB = matchedPixelCoordinatesInB.toFloatArray(),
+            trackIds = trackIdPerMatch.toIntArray(),
+        )
+    }
+
+    private fun collectPairStatistics(
+        verifiedKeyframePair: VerifiedKeyframePair,
+        pairKeptInConsistentTracks: VerifiedPair,
+        pairAccepted: Boolean,
+    ) = KeyframePairMatchingStatistics(
+        keyframeIdA = verifiedKeyframePair.keypointsInImageA.keyframeId,
+        keyframeIdB = verifiedKeyframePair.keypointsInImageB.keyframeId,
+        keypointCountInA = verifiedKeyframePair.keypointsInImageA.keypointCount,
+        keypointCountInB = verifiedKeyframePair.keypointsInImageB.keypointCount,
+        matchesPassingRatioTest = verifiedKeyframePair.matchesPassingRatioTestCount,
+        matchesConsistentWithCameraMotion = verifiedKeyframePair.matchesConsistentWithCameraMotion.size,
+        matchesInConsistentTracks = pairKeptInConsistentTracks.trackIds.size,
+        pairAccepted = pairAccepted,
+    )
 
     private fun countNeighbouringKeyframePairs(keyframeCount: Int): Int {
         var neighbouringKeyframePairCount = 0
