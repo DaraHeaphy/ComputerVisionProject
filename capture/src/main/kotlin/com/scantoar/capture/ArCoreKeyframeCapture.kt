@@ -1,5 +1,7 @@
 package com.scantoar.capture
 
+import android.media.Image
+import com.google.ar.core.Camera
 import com.google.ar.core.CameraIntrinsics
 import com.google.ar.core.Frame
 import com.google.ar.core.Pose
@@ -27,24 +29,32 @@ internal object ArCoreKeyframeCapture {
         }
 
         return acquiredCpuCameraImage.use { cpuCameraImage ->
-            val cpuImageIntrinsics = copyCpuImageIntrinsicsFromArCore(arCoreCamera.imageIntrinsics)
-            val intrinsicsMatchCpuImageDimensions =
-                cpuImageIntrinsics.width == cpuCameraImage.width && cpuImageIntrinsics.height == cpuCameraImage.height
-            check(intrinsicsMatchCpuImageDimensions) {
-                "ARCore image intrinsics do not match the acquired camera image dimensions."
-            }
-
-            val packedCameraPixels = Yuv420CameraImageConverter.copyToPackedLuminanceAndRgb(cpuCameraImage)
-            val worldFromOpenCvCameraMatrix = convertOpenGlPoseToWorldFromOpenCvCameraMatrix(arCoreCamera.pose)
-            Keyframe(
-                id = keyframeId,
-                timestampNs = frameTimestampNanoseconds,
-                gray = packedCameraPixels.luminanceBytes,
-                rgb = packedCameraPixels.rgb888Bytes,
-                intrinsics = cpuImageIntrinsics,
-                arWorldFromCamera = worldFromOpenCvCameraMatrix,
-            )
+            buildKeyframeFromCpuCameraImage(cpuCameraImage, arCoreCamera, keyframeId, frameTimestampNanoseconds)
         }
+    }
+
+    private fun buildKeyframeFromCpuCameraImage(
+        cpuCameraImage: Image,
+        arCoreCamera: Camera,
+        keyframeId: Int,
+        frameTimestampNanoseconds: Long,
+    ): Keyframe {
+        val cpuImageIntrinsics = copyCpuImageIntrinsicsFromArCore(arCoreCamera.imageIntrinsics)
+        val intrinsicsMatchCpuImageDimensions =
+            cpuImageIntrinsics.width == cpuCameraImage.width && cpuImageIntrinsics.height == cpuCameraImage.height
+        check(intrinsicsMatchCpuImageDimensions) {
+            "ARCore image intrinsics do not match the acquired camera image dimensions."
+        }
+
+        val packedCameraPixels = Yuv420CameraImageConverter.copyToPackedLuminanceAndRgb(cpuCameraImage)
+        return Keyframe(
+            id = keyframeId,
+            timestampNs = frameTimestampNanoseconds,
+            gray = packedCameraPixels.luminanceBytes,
+            rgb = packedCameraPixels.rgb888Bytes,
+            intrinsics = cpuImageIntrinsics,
+            arWorldFromCamera = convertOpenGlPoseToWorldFromOpenCvCameraMatrix(arCoreCamera.pose),
+        )
     }
 
     private fun copyCpuImageIntrinsicsFromArCore(arCoreImageIntrinsics: CameraIntrinsics): Intrinsics {
@@ -65,7 +75,7 @@ internal object ArCoreKeyframeCapture {
         val columnMajorWorldFromOpenCvCamera = FloatArray(CAMERA_POSE_MATRIX_DIMENSION * CAMERA_POSE_MATRIX_DIMENSION)
         worldFromOpenGlCameraPose.toMatrix(columnMajorWorldFromOpenCvCamera, 0)
 
-        // Flip the camera Y and Z basis columns. The world-space translation stays the same.
+        // Change the camera basis only, preserving the world coordinate system and camera position.
         for (matrixRow in 0 until CAMERA_POSE_MATRIX_DIMENSION) {
             val cameraYAxisElementIndex = CAMERA_Y_AXIS_COLUMN_OFFSET + matrixRow
             val cameraZAxisElementIndex = CAMERA_Z_AXIS_COLUMN_OFFSET + matrixRow
