@@ -29,15 +29,7 @@ internal class CameraBackgroundRenderer {
         private set
 
     fun initialize() {
-        val generatedExternalTextureIds = IntArray(1)
-        GLES20.glGenTextures(1, generatedExternalTextureIds, 0)
-        cameraTextureId = generatedExternalTextureIds.single()
-        GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
-        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-
+        cameraTextureId = createExternalCameraTexture()
         cameraBackgroundProgramId = linkCameraBackgroundProgram()
         clipSpacePositionAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "clipSpacePosition")
         cameraTextureUvAttributeLocation = GLES20.glGetAttribLocation(cameraBackgroundProgramId, "cameraTextureUv")
@@ -46,18 +38,37 @@ internal class CameraBackgroundRenderer {
     }
 
     fun draw(arCoreFrame: Frame) {
-        if (!hasTransformedCameraTextureCoordinates || arCoreFrame.hasDisplayGeometryChanged()) {
-            fullScreenQuadClipSpaceCoordinates.rewind()
-            cameraImageTextureUvCoordinates.rewind()
-            arCoreFrame.transformCoordinates2d(
-                Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
-                fullScreenQuadClipSpaceCoordinates,
-                Coordinates2d.TEXTURE_NORMALIZED,
-                cameraImageTextureUvCoordinates,
-            )
-            hasTransformedCameraTextureCoordinates = true
-        }
+        ensureCameraTextureCoordinatesMatchDisplayGeometry(arCoreFrame)
+        drawCameraTextureAcrossViewport()
+    }
 
+    private fun createExternalCameraTexture(): Int {
+        val generatedExternalTextureIds = IntArray(1)
+        GLES20.glGenTextures(1, generatedExternalTextureIds, 0)
+        val externalCameraTextureId = generatedExternalTextureIds.single()
+        GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, externalCameraTextureId)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        return externalCameraTextureId
+    }
+
+    private fun ensureCameraTextureCoordinatesMatchDisplayGeometry(arCoreFrame: Frame) {
+        if (hasTransformedCameraTextureCoordinates && !arCoreFrame.hasDisplayGeometryChanged()) return
+
+        fullScreenQuadClipSpaceCoordinates.rewind()
+        cameraImageTextureUvCoordinates.rewind()
+        arCoreFrame.transformCoordinates2d(
+            Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
+            fullScreenQuadClipSpaceCoordinates,
+            Coordinates2d.TEXTURE_NORMALIZED,
+            cameraImageTextureUvCoordinates,
+        )
+        hasTransformedCameraTextureCoordinates = true
+    }
+
+    private fun drawCameraTextureAcrossViewport() {
         GLES20.glUseProgram(cameraBackgroundProgramId)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + CAMERA_TEXTURE_UNIT_INDEX)
         GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, cameraTextureId)
