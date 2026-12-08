@@ -1,1 +1,7 @@
 /scan-to-ar-implementation-plan-v3.md
+
+/.gradle/
+/.kotlin/
+/.idea/
+**/build/
+/local.properties
