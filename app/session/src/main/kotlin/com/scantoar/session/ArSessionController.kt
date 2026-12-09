@@ -13,6 +13,9 @@ internal class ArSessionController(private val scanActivity: Activity) {
     var runningSession: Session? = null
         private set
 
+    val isRawDepthEnabled: Boolean
+        get() = runningSession?.config?.depthMode == Config.DepthMode.RAW_DEPTH_ONLY
+
     /** Returns false when installation was requested and the activity must wait for the installer to return. */
     fun resume(): Boolean {
         if (runningSession != null) return true
@@ -38,6 +41,9 @@ internal class ArSessionController(private val scanActivity: Activity) {
         try {
             val scanSessionConfig = newArCoreSession.config
             scanSessionConfig.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
+            if (newArCoreSession.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)) {
+                scanSessionConfig.depthMode = Config.DepthMode.RAW_DEPTH_ONLY
+            }
             newArCoreSession.configure(scanSessionConfig)
         } catch (configurationFailure: RuntimeException) {
             releaseSessionOnBackgroundThread(newArCoreSession)
