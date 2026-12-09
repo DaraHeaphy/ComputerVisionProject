@@ -4,33 +4,27 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// immutable 3d vector in double precision
 data class Vec3(val x: Double, val y: Double, val z: Double) {
-    // adds two vectors
-    operator fun plus(o: Vec3) = Vec3(x + o.x, y + o.y, z + o.z)
+    operator fun plus(other: Vec3) = Vec3(x + other.x, y + other.y, z + other.z)
 
-    // subtracts two vectors
-    operator fun minus(o: Vec3) = Vec3(x - o.x, y - o.y, z - o.z)
+    operator fun minus(other: Vec3) = Vec3(x - other.x, y - other.y, z - other.z)
 
-    // scales the vector
-    operator fun times(s: Double) = Vec3(x * s, y * s, z * s)
+    operator fun times(scale: Double) = Vec3(x * scale, y * scale, z * scale)
 
-    // negates the vector
     operator fun unaryMinus() = Vec3(-x, -y, -z)
 
-    // dot product
-    infix fun dot(o: Vec3) = x * o.x + y * o.y + z * o.z
+    infix fun dot(other: Vec3) = x * other.x + y * other.y + z * other.z
 
-    // cross product
-    infix fun cross(o: Vec3) = Vec3(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x)
+    infix fun cross(other: Vec3) = Vec3(
+        y * other.z - z * other.y,
+        z * other.x - x * other.z,
+        x * other.y - y * other.x,
+    )
 
-    // euclidean length
-    fun norm() = sqrt(this dot this)
+    fun length() = sqrt(this dot this)
 
-    // unit vector in the same direction
-    fun normalized(): Vec3 = this * (1.0 / norm())
+    fun normalized(): Vec3 = this * (1.0 / length())
 
-    // true when no component is nan or infinite
     fun isFinite() = x.isFinite() && y.isFinite() && z.isFinite()
 
     companion object {
@@ -38,63 +32,52 @@ data class Vec3(val x: Double, val y: Double, val z: Double) {
     }
 }
 
-// 3x3 matrix stored row-major
-class Mat3(private val m: DoubleArray) {
+class Mat3(private val rowMajor: DoubleArray) {
     init {
-        require(m.size == 9) { "Mat3 needs 9 values" }
+        require(rowMajor.size == 9) { "Mat3 needs 9 values" }
     }
 
-    // element at row and column
-    operator fun get(row: Int, col: Int) = m[row * 3 + col]
+    operator fun get(row: Int, col: Int) = rowMajor[row * 3 + col]
 
-    // matrix product
-    operator fun times(o: Mat3): Mat3 {
-        val r = DoubleArray(9)
-        for (i in 0 until 3) {
-            for (j in 0 until 3) {
-                var s = 0.0
-                for (k in 0 until 3) s += this[i, k] * o[k, j]
-                r[i * 3 + j] = s
+    operator fun times(other: Mat3): Mat3 {
+        val product = DoubleArray(9)
+        for (row in 0 until 3) {
+            for (col in 0 until 3) {
+                product[row * 3 + col] = (0 until 3).sumOf { k -> this[row, k] * other[k, col] }
             }
         }
-        return Mat3(r)
+        return Mat3(product)
     }
 
-    // matrix times vector
     operator fun times(v: Vec3) = Vec3(
         this[0, 0] * v.x + this[0, 1] * v.y + this[0, 2] * v.z,
         this[1, 0] * v.x + this[1, 1] * v.y + this[1, 2] * v.z,
         this[2, 0] * v.x + this[2, 1] * v.y + this[2, 2] * v.z,
     )
 
-    // scales every element
-    operator fun times(s: Double) = Mat3(DoubleArray(9) { m[it] * s })
+    fun transpose() = Mat3(DoubleArray(9) { rowMajor[(it % 3) * 3 + it / 3] })
 
-    // transposed copy
-    fun transpose() = Mat3(DoubleArray(9) { m[(it % 3) * 3 + it / 3] })
-
-    // determinant
     fun determinant(): Double =
         this[0, 0] * (this[1, 1] * this[2, 2] - this[1, 2] * this[2, 1]) -
             this[0, 1] * (this[1, 0] * this[2, 2] - this[1, 2] * this[2, 0]) +
             this[0, 2] * (this[1, 0] * this[2, 1] - this[1, 1] * this[2, 0])
 
-    // copy of the row-major values
-    fun toRowMajor(): DoubleArray = m.copyOf()
+    fun toRowMajor(): DoubleArray = rowMajor.copyOf()
 
     companion object {
         val IDENTITY = Mat3(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
 
-        // builds a matrix from three column vectors
-        fun fromColumns(c0: Vec3, c1: Vec3, c2: Vec3) = Mat3(
-            doubleArrayOf(c0.x, c1.x, c2.x, c0.y, c1.y, c2.y, c0.z, c1.z, c2.z),
+        fun diagonal(a: Double, b: Double, c: Double) = Mat3(doubleArrayOf(a, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, c))
+
+        fun fromColumns(xAxis: Vec3, yAxis: Vec3, zAxis: Vec3) = Mat3(
+            doubleArrayOf(xAxis.x, yAxis.x, zAxis.x, xAxis.y, yAxis.y, zAxis.y, xAxis.z, yAxis.z, zAxis.z),
         )
 
-        // rotation by an angle about an axis (rodrigues formula)
-        fun rotation(axis: Vec3, angleRad: Double): Mat3 {
+        // rodrigues' rotation formula
+        fun rotationAbout(axis: Vec3, angleRadians: Double): Mat3 {
             val a = axis.normalized()
-            val c = cos(angleRad)
-            val s = sin(angleRad)
+            val c = cos(angleRadians)
+            val s = sin(angleRadians)
             val t = 1 - c
             return Mat3(
                 doubleArrayOf(
@@ -107,44 +90,43 @@ class Mat3(private val m: DoubleArray) {
     }
 }
 
-// rigid transform p_b = r * p_a + t, named bFromA (e.g. cameraFromWorld)
-class Rigid(val r: Mat3, val t: Vec3) {
-    // transforms a point
-    fun apply(p: Vec3): Vec3 = r * p + t
+// variables holding one are named bFromA: it maps points from frame a into frame b
+class RigidTransform(val rotation: Mat3, val translation: Vec3) {
+    fun transform(point: Vec3): Vec3 = rotation * point + translation
 
-    // inverse transform
-    fun inverse(): Rigid {
-        val rt = r.transpose()
-        return Rigid(rt, -(rt * t))
+    fun inverse(): RigidTransform {
+        val inverseRotation = rotation.transpose()
+        return RigidTransform(inverseRotation, -(inverseRotation * translation))
     }
 
-    // applies other first, then this
-    fun compose(other: Rigid) = Rigid(r * other.r, r * other.t + t)
+    // cFromA = cFromB.afterApplying(bFromA)
+    fun afterApplying(inner: RigidTransform) =
+        RigidTransform(rotation * inner.rotation, rotation * inner.translation + translation)
 
-    // 4x4 column-major float array as used by the contracts and opengl
+    // the 4x4 column-major layout used by the shared contracts and opengl
     fun toColumnMajor(): FloatArray {
-        val out = FloatArray(16)
+        val matrix = FloatArray(16)
         for (row in 0 until 3) {
-            for (col in 0 until 3) out[col * 4 + row] = r[row, col].toFloat()
+            for (col in 0 until 3) matrix[col * 4 + row] = rotation[row, col].toFloat()
         }
-        out[12] = t.x.toFloat()
-        out[13] = t.y.toFloat()
-        out[14] = t.z.toFloat()
-        out[15] = 1f
-        return out
+        matrix[12] = translation.x.toFloat()
+        matrix[13] = translation.y.toFloat()
+        matrix[14] = translation.z.toFloat()
+        matrix[15] = 1f
+        return matrix
     }
 
     companion object {
-        val IDENTITY = Rigid(Mat3.IDENTITY, Vec3.ZERO)
+        val IDENTITY = RigidTransform(Mat3.IDENTITY, Vec3.ZERO)
 
-        // reads a 4x4 column-major rigid transform
-        fun fromColumnMajor(m: FloatArray): Rigid {
-            require(m.size == 16) { "Expected a 4x4 matrix, got ${m.size} values" }
-            val r = DoubleArray(9)
+        fun fromColumnMajor(matrix: FloatArray): RigidTransform {
+            require(matrix.size == 16) { "Expected a 4x4 matrix, got ${matrix.size} values" }
+            val rotation = DoubleArray(9)
             for (row in 0 until 3) {
-                for (col in 0 until 3) r[row * 3 + col] = m[col * 4 + row].toDouble()
+                for (col in 0 until 3) rotation[row * 3 + col] = matrix[col * 4 + row].toDouble()
             }
-            return Rigid(Mat3(r), Vec3(m[12].toDouble(), m[13].toDouble(), m[14].toDouble()))
+            val translation = Vec3(matrix[12].toDouble(), matrix[13].toDouble(), matrix[14].toDouble())
+            return RigidTransform(Mat3(rotation), translation)
         }
     }
 }

@@ -2,93 +2,72 @@ package com.scantoar.sfm.backend
 
 import com.scantoar.fixtures.OpenCvTestSupport
 import com.scantoar.fixtures.SyntheticScene
-import com.scantoar.sfm.backend.math.Rigid
+import com.scantoar.sfm.backend.math.Mat3
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Vec3
 import com.scantoar.shared.Intrinsics
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TriangulationTest {
     private val config = SfmConfig()
-    private val k = Intrinsics(300f, 300f, 160f, 120f, 320, 240)
+    private val intrinsics = Intrinsics(300f, 300f, 160f, 120f, 320, 240)
+    private val point = Vec3(0.05, 0.02, 1.0)
 
     @BeforeTest
-    fun load() = OpenCvTestSupport.load()
+    fun loadOpenCv() = OpenCvTestSupport.load()
 
-    private fun camAt(x: Double) = PosedCamera(k, Rigid(com.scantoar.sfm.backend.math.Mat3.IDENTITY, Vec3(-x, 0.0, 0.0)))
+    private fun cameraAtX(x: Double) = PosedCamera(intrinsics, RigidTransform(Mat3.IDENTITY, Vec3(-x, 0.0, 0.0)))
 
-    private fun view(i: Int, cam: PosedCamera, p: Vec3) = View(i, cam, cam.project(p)!!)
+    private fun exactView(index: Int, camera: PosedCamera, worldPoint: Vec3) =
+        View(index, camera, camera.projectOrNullIfBehind(worldPoint)!!)
 
     @Test
-    fun `recovers every synthetic point exactly from the true cameras`() {
+    fun `recovers every synthetic point from the true cameras`() {
         val scene = SyntheticScene.build()
-        val cams = scene.trueCameras()
-        val tracks = TrackBuilder.build(scene.keyframes, scene.pairs)
-        for (t in tracks) {
-            val views = t.observations.map { View(it.keyframe, cams[it.keyframe], it.pixel) }
-            val p = Triangulation.triangulate(views)!!
-            assertTrue((p - scene.worldPoints[t.id]).norm() < 1e-4, "track ${t.id} off by ${(p - scene.worldPoints[t.id]).norm()}")
+        val cameras = scene.trueCameras()
+        for (track in TrackBuilder.buildTracks(scene.keyframes, scene.pairs)) {
+            val views = track.observations.map { View(it.keyframeIndex, cameras[it.keyframeIndex], it.pixel) }
+            val position = Triangulation.triangulateLinear(views)!!
+            assertTrue((position - scene.worldPoints[track.id]).length() < 1e-4)
         }
     }
 
     @Test
-    fun `accepts a well-conditioned point`() {
-        val p = Vec3(0.05, 0.02, 1.0)
-        val views = listOf(view(0, camAt(0.0), p), view(1, camAt(0.2), p))
-        val mp = Triangulation.triangulateRobust(1, views, config)
-        assertNotNull(mp)
-        assertTrue((mp.position - p).norm() < 1e-9)
-    }
-
-    @Test
-    fun `rejects points behind a camera`() {
-        val behind = Vec3(0.0, 0.0, -1.0)
-        val views = listOf(View(0, camAt(0.0), Pixel(160.0, 120.0)), View(1, camAt(0.2), Pixel(100.0, 120.0)))
-        assertFalse(PointFilter.accepts(behind, views, config))
-    }
-
-    @Test
-    fun `rejects points with too small a triangulation angle`() {
-        val p = Vec3(0.0, 0.0, 2.0)
-        val views = listOf(view(0, camAt(0.0), p), view(1, camAt(0.02), p)) // about 0.6 degrees
-        assertTrue(PointFilter.maxTriangulationAngleDeg(views) < 2.0)
-        assertNull(Triangulation.triangulateRobust(1, views, config))
-    }
-
-    @Test
-    fun `rejects the degenerate solution when cameras share a centre`() {
-        // Rotation-only capture: DLT returns the shared centre, which must not pass the angle check.
-        val p = Vec3(0.1, 0.0, 1.0)
-        val turned = { yaw: Double ->
-            PosedCamera(k, Rigid(com.scantoar.sfm.backend.math.Mat3.rotation(Vec3(0.0, 1.0, 0.0), yaw), Vec3(1e-8 * yaw, 0.0, 0.0)))
-        }
-        val views = listOf(0.0, 0.05, 0.1).mapIndexed { i, yaw -> view(i, turned(yaw), p) }
-        assertTrue(PointFilter.maxTriangulationAngleDeg(views) < 1e-3)
-        assertNull(Triangulation.triangulateRobust(1, views, config))
-    }
-
-    @Test
-    fun `rejects points that reproject too far from an observation`() {
-        val p = Vec3(0.05, 0.02, 1.0)
-        val good = view(0, camAt(0.0), p)
-        val bad = View(1, camAt(0.2), Pixel(good.pixel.u + 10, good.pixel.v))
-        assertFalse(PointFilter.accepts(p, listOf(good, bad), config))
-    }
-
-    @Test
-    fun `robust triangulation drops a single outlier view`() {
-        val p = Vec3(0.05, 0.02, 1.0)
+    fun `drops a single outlier view and keeps the rest`() {
         val views = listOf(
-            view(0, camAt(0.0), p), view(1, camAt(0.1), p), view(2, camAt(0.2), p),
-            View(3, camAt(0.3), Pixel(10.0, 10.0)),
+            exactView(0, cameraAtX(0.0), point),
+            exactView(1, cameraAtX(0.1), point),
+            exactView(2, cameraAtX(0.2), point),
+            View(3, cameraAtX(0.3), Pixel(10.0, 10.0)),
         )
-        val mp = Triangulation.triangulateRobust(1, views, config)!!
-        assertEquals(listOf(0, 1, 2), mp.views.map { it.keyframe })
-        assertTrue((mp.position - p).norm() < 1e-6)
+        val triangulated = Triangulation.triangulateDroppingWorstViews(1, views, config)!!
+        assertEquals(listOf(0, 1, 2), triangulated.views.map { it.keyframeIndex })
+        assertTrue((triangulated.position - point).length() < 1e-6)
+    }
+
+    @Test
+    fun `rejects points behind the cameras`() {
+        val views = listOf(View(0, cameraAtX(0.0), Pixel(160.0, 120.0)), View(1, cameraAtX(0.2), Pixel(200.0, 120.0)))
+        assertNull(Triangulation.triangulateDroppingWorstViews(1, views, config))
+    }
+
+    @Test
+    fun `rejects points seen with too little parallax`() {
+        val far = Vec3(0.0, 0.0, 2.0)
+        val views = listOf(exactView(0, cameraAtX(0.0), far), exactView(1, cameraAtX(0.02), far))
+        assertNull(Triangulation.triangulateDroppingWorstViews(1, views, config))
+    }
+
+    @Test
+    fun `rejects the degenerate point when cameras only rotate about a shared centre`() {
+        val rotatedOnTheSpot = { yaw: Double ->
+            PosedCamera(intrinsics, RigidTransform(Mat3.rotationAbout(Vec3(0.0, 1.0, 0.0), yaw), Vec3(1e-8 * yaw, 0.0, 0.0)))
+        }
+        val views = listOf(0.0, 0.05, 0.1).mapIndexed { i, yaw -> exactView(i, rotatedOnTheSpot(yaw), Vec3(0.1, 0.0, 1.0)) }
+        assertNull(Triangulation.triangulateDroppingWorstViews(1, views, config))
     }
 }

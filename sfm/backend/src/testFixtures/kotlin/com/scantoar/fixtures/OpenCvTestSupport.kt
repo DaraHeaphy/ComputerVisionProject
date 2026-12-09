@@ -1,10 +1,9 @@
 package com.scantoar.fixtures
 
-// loads the desktop opencv native library once per jvm for tests
+// on android the app loads opencv; on the desktop jvm tests must load the native library themselves
 object OpenCvTestSupport {
     private val loaded by lazy { nu.pattern.OpenCV.loadLocally(); true }
 
-    // call before any test that uses opencv
     fun load() {
         check(loaded)
     }

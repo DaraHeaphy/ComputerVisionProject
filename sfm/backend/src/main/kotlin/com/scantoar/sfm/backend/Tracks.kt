@@ -4,66 +4,69 @@ import com.scantoar.shared.Keyframe
 import com.scantoar.shared.VerifiedPair
 import kotlin.math.hypot
 
-// one sighting of a track; keyframe is an index into the keyframe list
-data class Observation(val keyframe: Int, val pixel: Pixel)
+data class Observation(val keyframeIndex: Int, val pixel: Pixel)
 
-// one physical point seen in several keyframes, identified by the front end's track id
+// one physical point, identified by the front end's track id, seen in several keyframes
 class Track(val id: Int, val observations: List<Observation>) {
-    // the sighting in a keyframe, or null if not seen there
-    fun observationIn(keyframe: Int): Observation? = observations.firstOrNull { it.keyframe == keyframe }
+    fun observationIn(keyframeIndex: Int): Observation? = observations.firstOrNull { it.keyframeIndex == keyframeIndex }
 }
 
-// builds multi-view tracks from verified pairs
+// verified pairs name keyframes by id, but everything downstream works with list indices
+fun keyframeIndexById(keyframes: List<Keyframe>): Map<Int, Int> =
+    keyframes.withIndex().associate { (index, keyframe) -> keyframe.id to index }
+
 object TrackBuilder {
-    // two sightings closer than this in one keyframe count as the same keypoint
-    private const val SAME_KEYPOINT_PX = 0.5
 
-    // merges verified pairs into tracks, dropping inconsistent or single-view tracks
-    fun build(keyframes: List<Keyframe>, pairs: List<VerifiedPair>): List<Track> {
-        val indexById = keyframes.withIndex().associate { (i, kf) -> kf.id to i }
-        val sightings = HashMap<Int, MutableMap<Int, Pixel>>()
-        val inconsistent = HashSet<Int>()
-
+    fun buildTracks(keyframes: List<Keyframe>, pairs: List<VerifiedPair>): List<Track> {
+        val indexById = keyframeIndexById(keyframes)
+        val sightings = TrackSightings()
         for (pair in pairs) {
-            val a = indexById[pair.keyframeA] ?: continue
-            val b = indexById[pair.keyframeB] ?: continue
-            require(pair.pixelsA.size == pair.pixelsB.size && pair.pixelsA.size == 2 * pair.trackIds.size) {
-                "VerifiedPair ${pair.keyframeA}-${pair.keyframeB} has inconsistent array lengths"
-            }
+            // pairs that mention keyframes we were not given are ignored, not fatal
+            val indexA = indexById[pair.keyframeA] ?: continue
+            val indexB = indexById[pair.keyframeB] ?: continue
+            requireConsistentLengths(pair)
             for (k in pair.trackIds.indices) {
-                val id = pair.trackIds[k]
-                val perKeyframe = sightings.getOrPut(id) { HashMap() }
-                addSighting(perKeyframe, a, pixelAt(pair.pixelsA, k), id, inconsistent)
-                addSighting(perKeyframe, b, pixelAt(pair.pixelsB, k), id, inconsistent)
+                sightings.record(pair.trackIds[k], indexA, pixelAt(pair.pixelsA, k))
+                sightings.record(pair.trackIds[k], indexB, pixelAt(pair.pixelsB, k))
             }
         }
-
-        return sightings.entries
-            .filter { (id, obs) -> id !in inconsistent && obs.size >= 2 }
-            .map { (id, obs) -> Track(id, obs.entries.sortedBy { it.key }.map { Observation(it.key, it.value) }) }
-            .sortedBy { it.id }
+        return sightings.consistentTracksSeenTwice()
     }
 
-    // reads the k-th (u, v) pair from a packed pixel array
-    private fun pixelAt(pixels: FloatArray, k: Int) = Pixel(pixels[2 * k].toDouble(), pixels[2 * k + 1].toDouble())
+    private fun requireConsistentLengths(pair: VerifiedPair) =
+        require(pair.pixelsA.size == pair.pixelsB.size && pair.pixelsA.size == 2 * pair.trackIds.size) {
+            "VerifiedPair ${pair.keyframeA}-${pair.keyframeB} has inconsistent array lengths"
+        }
 
-    // records a sighting, marking the track inconsistent on bad or conflicting pixels
-    private fun addSighting(
-        perKeyframe: MutableMap<Int, Pixel>,
-        keyframe: Int,
-        pixel: Pixel,
-        id: Int,
-        inconsistent: MutableSet<Int>,
-    ) {
+    private fun pixelAt(packedUv: FloatArray, index: Int) =
+        Pixel(packedUv[2 * index].toDouble(), packedUv[2 * index + 1].toDouble())
+}
+
+private class TrackSightings {
+    private val pixelByKeyframeByTrack = HashMap<Int, MutableMap<Int, Pixel>>()
+    private val conflictedTracks = HashSet<Int>()
+
+    fun record(trackId: Int, keyframeIndex: Int, pixel: Pixel) {
         if (!pixel.u.isFinite() || !pixel.v.isFinite()) {
-            inconsistent += id
+            conflictedTracks += trackId
             return
         }
-        val existing = perKeyframe[keyframe]
-        if (existing == null) {
-            perKeyframe[keyframe] = pixel
-        } else if (hypot(existing.u - pixel.u, existing.v - pixel.v) > SAME_KEYPOINT_PX) {
-            inconsistent += id
-        }
+        val pixelByKeyframe = pixelByKeyframeByTrack.getOrPut(trackId) { HashMap() }
+        val earlier = pixelByKeyframe.putIfAbsent(keyframeIndex, pixel) ?: return
+        // a track claiming two different keypoints in one image is a matching error
+        if (hypot(earlier.u - pixel.u, earlier.v - pixel.v) > SAME_KEYPOINT_TOLERANCE_PX) conflictedTracks += trackId
+    }
+
+    fun consistentTracksSeenTwice(): List<Track> =
+        pixelByKeyframeByTrack.entries
+            .filter { (trackId, pixelByKeyframe) -> trackId !in conflictedTracks && pixelByKeyframe.size >= 2 }
+            .map { (trackId, pixelByKeyframe) ->
+                Track(trackId, pixelByKeyframe.toSortedMap().map { (keyframe, pixel) -> Observation(keyframe, pixel) })
+            }
+            .sortedBy { it.id }
+
+    private companion object {
+        // the same keypoint reported by two pairs can differ by float rounding
+        const val SAME_KEYPOINT_TOLERANCE_PX = 0.5
     }
 }

@@ -3,7 +3,7 @@ package com.scantoar.fixtures
 import com.scantoar.sfm.backend.Pixel
 import com.scantoar.sfm.backend.PosedCamera
 import com.scantoar.sfm.backend.math.Mat3
-import com.scantoar.sfm.backend.math.Rigid
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Vec3
 import com.scantoar.shared.DepthFrame
 import com.scantoar.shared.FrontEnd
@@ -17,7 +17,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// settings for a synthetic scan of a textured box on a table, seen from an arc of cameras
+// a textured box on a table, photographed from an arc of cameras
 data class SyntheticConfig(
     val keyframes: Int = 24,
     val arcDegrees: Double = 240.0,
@@ -38,299 +38,289 @@ data class SyntheticConfig(
     val depthWidth: Int = 80,
     val depthHeight: Int = 60,
     val depthNoiseMetres: Double = 0.0,
-    // share of depth pixels given wrong depth at low confidence, which fusion must reject
+    // these pixels get wrong depth at low confidence, so fusion must reject them
     val lowConfidenceFraction: Double = 0.05,
     val seed: Long = 7,
 )
 
-// a synthetic scan with ground truth; track id i is world point i
+// track id i is world point i
 class SyntheticScene(
     val config: SyntheticConfig,
     val keyframes: List<Keyframe>,
     val pairs: List<VerifiedPair>,
     val volume: ScanVolume,
-    val worldFromObject: Rigid,
+    val worldFromObject: RigidTransform,
     val worldPoints: List<Vec3>,
-    // rgb 0..255 per world point
-    val pointColors: List<IntArray>,
-    // true for box points, false for table points
-    val onBox: List<Boolean>,
-    val trueWorldFromCamera: List<Rigid>,
-    val planeY: Double,
+    val pointColorsRgb255: List<IntArray>,
+    val trueWorldFromCamera: List<RigidTransform>,
 ) {
-    // a front end that returns the scene's exact matches
     val frontEnd: FrontEnd get() = FrontEnd { pairs }
 
-    // the ground-truth cameras
     fun trueCameras(): List<PosedCamera> =
         keyframes.indices.map { PosedCamera(keyframes[it].intrinsics, trueWorldFromCamera[it].inverse()) }
 
     companion object {
-        // the box is offset and rotated so tests cannot pass by accident in an identity frame
+        // offset and rotated so tests cannot pass by accident in an identity frame
         const val PLANE_Y = -1.2
         val OBJECT_ORIGIN = Vec3(0.4, PLANE_Y, -0.8)
         const val OBJECT_YAW_DEG = 25.0
         const val VOLUME_SIZE = 0.4f
+        // ids differ from list indices so index/id mix-ups are caught
         const val KEYFRAME_ID_OFFSET = 100
 
-        // builds a scene from the given settings
-        fun build(config: SyntheticConfig = SyntheticConfig()): SyntheticScene = Builder(config).build()
+        fun build(config: SyntheticConfig = SyntheticConfig()): SyntheticScene = SceneGenerator(config).generate()
     }
 }
 
-// generates points, cameras, images, depth and matches for one scene
-private class Builder(private val c: SyntheticConfig) {
-    private val rng = Random(c.seed)
-    private val worldFromObject = Rigid(
-        Mat3.rotation(Vec3(0.0, 1.0, 0.0), Math.toRadians(SyntheticScene.OBJECT_YAW_DEG)),
+private class ScenePoint(val objectPosition: Vec3, val objectNormal: Vec3, val rgb255: IntArray, val isOnBox: Boolean)
+
+private class SceneGenerator(private val config: SyntheticConfig) {
+    private val random = Random(config.seed)
+    private val worldFromObject = RigidTransform(
+        Mat3.rotationAbout(Vec3(0.0, 1.0, 0.0), Math.toRadians(SyntheticScene.OBJECT_YAW_DEG)),
         SyntheticScene.OBJECT_ORIGIN,
     )
-    private val half = c.boxSize / 2
+    private val objectFromWorld = worldFromObject.inverse()
+    private val halfBox = config.boxSize / 2
+    private val intrinsics = Intrinsics(
+        config.focal.toFloat(), config.focal.toFloat(),
+        config.width / 2f, config.height / 2f, config.width, config.height,
+    )
 
-    // a surface point in the object frame with its normal and colour
-    private class ScenePoint(val objectPos: Vec3, val objectNormal: Vec3, val rgb: IntArray, val onBox: Boolean)
-
-    // assembles the complete scene
-    fun build(): SyntheticScene {
-        val points = makePoints()
-        val worldPoints = points.map { worldFromObject.apply(it.objectPos) }
-        val intrinsics = Intrinsics(
-            c.focal.toFloat(), c.focal.toFloat(),
-            c.width / 2f, c.height / 2f, c.width, c.height,
-        )
-        val worldFromCameras = makeCameraPoses()
-
-        // observations[k] maps point index to its pixel in keyframe k
-        val observations = worldFromCameras.map { worldFromCamera ->
-            val cam = PosedCamera(intrinsics, worldFromCamera.inverse())
-            val seen = HashMap<Int, Pixel>()
-            for ((i, p) in points.withIndex()) {
-                val w = worldPoints[i]
-                if (!isVisible(p, w, cam.centre)) continue
-                val px = cam.project(w) ?: continue
-                if (px.u < 0 || px.v < 0 || px.u > c.width - 1 || px.v > c.height - 1) continue
-                seen[i] = perturb(px)
-            }
-            seen
-        }
-
-        val keyframes = worldFromCameras.indices.map { k ->
-            makeKeyframe(k, intrinsics, worldFromCameras[k], observations[k], points)
-        }
-        val pairs = makePairs(observations)
-        val volume = ScanVolume(
-            worldFromObject.toColumnMajor(),
-            floatArrayOf(SyntheticScene.VOLUME_SIZE, SyntheticScene.VOLUME_SIZE, SyntheticScene.VOLUME_SIZE),
-        )
+    fun generate(): SyntheticScene {
+        val points = boxPoints() + tablePoints()
+        val worldPoints = points.map { worldFromObject.transform(it.objectPosition) }
+        val worldFromCameras = cameraPoses()
+        val pixelsByKeyframe = worldFromCameras.map { observePoints(it, points, worldPoints) }
+        val keyframes = worldFromCameras.indices.map { k -> keyframe(k, worldFromCameras[k], pixelsByKeyframe[k], points) }
+        val volumeSize = SyntheticScene.VOLUME_SIZE
         return SyntheticScene(
-            c, keyframes, pairs, volume, worldFromObject, worldPoints,
-            points.map { it.rgb }, points.map { it.onBox }, worldFromCameras, SyntheticScene.PLANE_Y,
+            config = config,
+            keyframes = keyframes,
+            pairs = neighbourPairs(pixelsByKeyframe),
+            volume = ScanVolume(worldFromObject.toColumnMajor(), floatArrayOf(volumeSize, volumeSize, volumeSize)),
+            worldFromObject = worldFromObject,
+            worldPoints = worldPoints,
+            pointColorsRgb255 = points.map { it.rgb255 },
+            trueWorldFromCamera = worldFromCameras,
         )
     }
 
-    // random points on five box faces plus a ring of table points
-    private fun makePoints(): List<ScenePoint> {
-        val faces = listOf(
+    private fun boxPoints(): List<ScenePoint> {
+        val faceColours = listOf(
             Vec3(0.0, 1.0, 0.0) to intArrayOf(220, 60, 50),
             Vec3(1.0, 0.0, 0.0) to intArrayOf(60, 200, 70),
             Vec3(-1.0, 0.0, 0.0) to intArrayOf(50, 80, 220),
             Vec3(0.0, 0.0, 1.0) to intArrayOf(230, 210, 40),
             Vec3(0.0, 0.0, -1.0) to intArrayOf(200, 60, 200),
         )
-        val points = ArrayList<ScenePoint>()
-        for ((n, base) in faces) {
-            repeat(c.pointsPerFace) {
-                val a = (rng.nextDouble() * 2 - 1) * half * 0.95
-                val b = rng.nextDouble() * c.boxSize * 0.95 + c.boxSize * 0.025
-                val pos = when {
-                    n.y > 0 -> Vec3(a, c.boxSize, (rng.nextDouble() * 2 - 1) * half * 0.95)
-                    n.x != 0.0 -> Vec3(n.x * half, b, a)
-                    else -> Vec3(a, b, n.z * half)
+        return faceColours.flatMap { (normal, baseColour) ->
+            List(config.pointsPerFace) {
+                val across = (random.nextDouble() * 2 - 1) * halfBox * 0.95
+                val up = random.nextDouble() * config.boxSize * 0.95 + config.boxSize * 0.025
+                val position = when {
+                    normal.y > 0 -> Vec3(across, config.boxSize, (random.nextDouble() * 2 - 1) * halfBox * 0.95)
+                    normal.x != 0.0 -> Vec3(normal.x * halfBox, up, across)
+                    else -> Vec3(across, up, normal.z * halfBox)
                 }
-                val shade = 0.6 + 0.4 * rng.nextDouble()
-                points += ScenePoint(pos, n, IntArray(3) { (base[it] * shade).roundToInt() }, onBox = true)
+                val shade = 0.6 + 0.4 * random.nextDouble()
+                ScenePoint(position, normal, IntArray(3) { (baseColour[it] * shade).roundToInt() }, isOnBox = true)
             }
         }
-        repeat(c.groundPoints) {
-            val r = 0.13 + rng.nextDouble() * 0.22
-            val t = rng.nextDouble() * 2 * Math.PI
-            val grey = 90 + rng.nextInt(80)
-            points += ScenePoint(Vec3(r * cos(t), 0.0, r * sin(t)), Vec3(0.0, 1.0, 0.0), intArrayOf(grey, grey, grey), onBox = false)
+    }
+
+    private fun tablePoints(): List<ScenePoint> = List(config.groundPoints) {
+        val distance = 0.13 + random.nextDouble() * 0.22
+        val angle = random.nextDouble() * 2 * Math.PI
+        val grey = 90 + random.nextInt(80)
+        ScenePoint(
+            Vec3(distance * cos(angle), 0.0, distance * sin(angle)),
+            Vec3(0.0, 1.0, 0.0),
+            intArrayOf(grey, grey, grey),
+            isOnBox = false,
+        )
+    }
+
+    private fun cameraPoses(): List<RigidTransform> = List(config.keyframes) { k ->
+        val progress = if (config.keyframes == 1) 0.5 else k.toDouble() / (config.keyframes - 1)
+        val (eye, target) = if (config.rotationOnly) {
+            Vec3(0.0, config.cameraHeight, config.radius) to Vec3((progress - 0.5) * 0.12, 0.08, 0.0)
+        } else {
+            val theta = Math.toRadians((progress - 0.5) * config.arcDegrees)
+            Vec3(config.radius * sin(theta), config.cameraHeight, config.radius * cos(theta)) to Vec3(0.0, 0.08, 0.0)
         }
-        return points
+        worldFromObject.afterApplying(objectFromCameraLookingAt(eye, target))
     }
 
-    // cameras on an arc looking at the box, or turning on the spot for rotation-only
-    private fun makeCameraPoses(): List<Rigid> {
-        val target = Vec3(0.0, 0.08, 0.0)
-        return (0 until c.keyframes).map { k ->
-            val f = if (c.keyframes == 1) 0.5 else k.toDouble() / (c.keyframes - 1)
-            val (eye, look) = if (c.rotationOnly) {
-                Vec3(0.0, c.cameraHeight, c.radius) to Vec3((f - 0.5) * 0.12, 0.08, 0.0)
-            } else {
-                val theta = Math.toRadians((f - 0.5) * c.arcDegrees)
-                Vec3(c.radius * sin(theta), c.cameraHeight, c.radius * cos(theta)) to target
-            }
-            worldFromObject.compose(lookAt(eye, look))
+    private fun objectFromCameraLookingAt(eye: Vec3, target: Vec3): RigidTransform {
+        val forward = (target - eye).normalized()
+        val right = (forward cross Vec3(0.0, 1.0, 0.0)).normalized()
+        val down = forward cross right
+        return RigidTransform(Mat3.fromColumns(right, down, forward), eye)
+    }
+
+    private fun observePoints(worldFromCamera: RigidTransform, points: List<ScenePoint>, worldPoints: List<Vec3>): Map<Int, Pixel> {
+        val camera = PosedCamera(intrinsics, worldFromCamera.inverse())
+        val pixels = HashMap<Int, Pixel>()
+        for ((index, point) in points.withIndex()) {
+            if (!isVisible(point, worldPoints[index], camera.centre)) continue
+            val pixel = camera.projectOrNullIfBehind(worldPoints[index]) ?: continue
+            if (pixel.u < 0 || pixel.v < 0 || pixel.u > config.width - 1 || pixel.v > config.height - 1) continue
+            pixels[index] = addNoiseOrOutlier(pixel)
         }
+        return pixels
     }
 
-    // objectFromCamera with opencv axes: z towards the target, y down
-    private fun lookAt(eye: Vec3, target: Vec3): Rigid {
-        val z = (target - eye).normalized()
-        val x = (z cross Vec3(0.0, 1.0, 0.0)).normalized()
-        val y = z cross x
-        return Rigid(Mat3.fromColumns(x, y, z), eye)
-    }
-
-    // back-face test for box points, line-of-sight test through the box for table points
-    private fun isVisible(p: ScenePoint, world: Vec3, cameraCentre: Vec3): Boolean {
-        val normalWorld = worldFromObject.r * p.objectNormal
-        if (normalWorld dot (cameraCentre - world) <= 0) return false
-        if (p.onBox) return true
-        val objectFromWorld = worldFromObject.inverse()
-        val o = objectFromWorld.apply(cameraCentre)
-        val d = objectFromWorld.apply(world) - o
-        val hit = rayBox(o, d) ?: return true
+    private fun isVisible(point: ScenePoint, worldPosition: Vec3, cameraCentre: Vec3): Boolean {
+        val worldNormal = worldFromObject.rotation * point.objectNormal
+        if (worldNormal dot (cameraCentre - worldPosition) <= 0) return false
+        // the box is convex, so facing the camera is enough; table points can be hidden behind it
+        if (point.isOnBox) return true
+        val origin = objectFromWorld.transform(cameraCentre)
+        val toPoint = objectFromWorld.transform(worldPosition) - origin
+        val hit = rayEntersBoxAt(origin, toPoint) ?: return true
         return hit >= 1.0 - 1e-6
     }
 
-    // smallest positive ray parameter where o + t*d enters the box, or null
-    fun rayBox(o: Vec3, d: Vec3): Double? {
-        var tMin = Double.NEGATIVE_INFINITY
-        var tMax = Double.POSITIVE_INFINITY
-        val lo = doubleArrayOf(-half, 0.0, -half)
-        val hi = doubleArrayOf(half, c.boxSize, half)
-        val oo = doubleArrayOf(o.x, o.y, o.z)
-        val dd = doubleArrayOf(d.x, d.y, d.z)
-        for (a in 0 until 3) {
-            if (abs(dd[a]) < 1e-12) {
-                if (oo[a] < lo[a] || oo[a] > hi[a]) return null
+    // slab method; returns the ray parameter where it first enters the box
+    private fun rayEntersBoxAt(origin: Vec3, direction: Vec3): Double? {
+        val lower = doubleArrayOf(-halfBox, 0.0, -halfBox)
+        val upper = doubleArrayOf(halfBox, config.boxSize, halfBox)
+        val o = doubleArrayOf(origin.x, origin.y, origin.z)
+        val d = doubleArrayOf(direction.x, direction.y, direction.z)
+        var entry = Double.NEGATIVE_INFINITY
+        var exit = Double.POSITIVE_INFINITY
+        for (axis in 0 until 3) {
+            if (abs(d[axis]) < 1e-12) {
+                if (o[axis] < lower[axis] || o[axis] > upper[axis]) return null
                 continue
             }
-            var t1 = (lo[a] - oo[a]) / dd[a]
-            var t2 = (hi[a] - oo[a]) / dd[a]
-            if (t1 > t2) t1 = t2.also { t2 = t1 }
-            tMin = maxOf(tMin, t1)
-            tMax = minOf(tMax, t2)
-            if (tMin > tMax) return null
+            val t1 = (lower[axis] - o[axis]) / d[axis]
+            val t2 = (upper[axis] - o[axis]) / d[axis]
+            entry = maxOf(entry, minOf(t1, t2))
+            exit = minOf(exit, maxOf(t1, t2))
+            if (entry > exit) return null
         }
-        return if (tMin > 1e-9) tMin else null
+        return if (entry > 1e-9) entry else null
     }
 
-    // adds pixel noise, or replaces the pixel with a random outlier
-    private fun perturb(px: Pixel): Pixel {
-        if (c.outlierFraction > 0 && rng.nextDouble() < c.outlierFraction) {
-            return Pixel(rng.nextDouble() * (c.width - 1), rng.nextDouble() * (c.height - 1))
+    private fun addNoiseOrOutlier(pixel: Pixel): Pixel {
+        if (config.outlierFraction > 0 && random.nextDouble() < config.outlierFraction) {
+            return Pixel(random.nextDouble() * (config.width - 1), random.nextDouble() * (config.height - 1))
         }
-        if (c.pixelNoise <= 0) return px
-        val u = (px.u + rng.nextGaussian() * c.pixelNoise).coerceIn(0.0, c.width - 1.0)
-        val v = (px.v + rng.nextGaussian() * c.pixelNoise).coerceIn(0.0, c.height - 1.0)
+        if (config.pixelNoise <= 0) return pixel
+        val u = (pixel.u + random.nextGaussian() * config.pixelNoise).coerceIn(0.0, config.width - 1.0)
+        val v = (pixel.v + random.nextGaussian() * config.pixelNoise).coerceIn(0.0, config.height - 1.0)
         return Pixel(u, v)
     }
 
-    // keyframe with painted point colours, optional arcore pose noise and optional depth
-    private fun makeKeyframe(
-        k: Int,
-        intrinsics: Intrinsics,
-        worldFromCamera: Rigid,
-        seen: Map<Int, Pixel>,
-        points: List<ScenePoint>,
-    ): Keyframe {
-        val rgb = ByteArray(c.width * c.height * 3) { 128.toByte() }
-        for ((i, px) in seen) {
-            val idx = (px.v.roundToInt() * c.width + px.u.roundToInt()) * 3
-            for (ch in 0 until 3) rgb[idx + ch] = points[i].rgb[ch].toByte()
-        }
-        val gray = ByteArray(c.width * c.height) { p ->
-            val r = rgb[p * 3].toInt() and 0xFF
-            val g = rgb[p * 3 + 1].toInt() and 0xFF
-            val b = rgb[p * 3 + 2].toInt() and 0xFF
-            (0.299 * r + 0.587 * g + 0.114 * b).roundToInt().toByte()
-        }
-        val arPose = if (c.arPoseNoiseMetres > 0) {
-            val noise = Vec3(rng.nextGaussian(), rng.nextGaussian(), rng.nextGaussian()) * c.arPoseNoiseMetres
-            Rigid(worldFromCamera.r, worldFromCamera.t + noise)
-        } else {
-            worldFromCamera
-        }
+    private fun keyframe(k: Int, worldFromCamera: RigidTransform, pixels: Map<Int, Pixel>, points: List<ScenePoint>): Keyframe {
+        val rgb = imageWithPaintedPoints(pixels, points)
         return Keyframe(
             id = SyntheticScene.KEYFRAME_ID_OFFSET + k,
             timestampNs = k * 100_000_000L,
-            gray = gray,
+            gray = luminance(rgb),
             rgb = rgb,
             intrinsics = intrinsics,
-            arWorldFromCamera = arPose.toColumnMajor(),
-            depth = if (c.withDepth) makeDepth(worldFromCamera) else null,
+            arWorldFromCamera = arCorePose(worldFromCamera).toColumnMajor(),
+            depth = if (config.withDepth) depthFrame(worldFromCamera) else null,
         )
     }
 
-    // ray-cast depth image of the box and table at the depth resolution
-    private fun makeDepth(worldFromCamera: Rigid): DepthFrame {
-        val sx = c.depthWidth.toDouble() / c.width
-        val sy = c.depthHeight.toDouble() / c.height
-        val di = Intrinsics(
-            (c.focal * sx).toFloat(), (c.focal * sy).toFloat(),
-            (c.width / 2.0 * sx).toFloat(), (c.height / 2.0 * sy).toFloat(),
-            c.depthWidth, c.depthHeight,
-        )
-        val objectFromWorld = worldFromObject.inverse()
-        val originObj = objectFromWorld.apply(worldFromCamera.t)
-        val depth = ShortArray(c.depthWidth * c.depthHeight)
-        val conf = ByteArray(c.depthWidth * c.depthHeight)
-        for (v in 0 until c.depthHeight) {
-            for (u in 0 until c.depthWidth) {
-                // ray with unit camera z, so the ray parameter equals depth
-                val dCam = Vec3((u - di.cx) / di.fx.toDouble(), (v - di.cy) / di.fy.toDouble(), 1.0)
-                val dObj = objectFromWorld.r * (worldFromCamera.r * dCam)
-                val tBox = rayBox(originObj, dObj)
-                val tPlane = if (dObj.y < -1e-9) -originObj.y / dObj.y else null
-                val (t, isBox) = when {
-                    tBox != null && (tPlane == null || tBox <= tPlane) -> tBox to true
-                    tPlane != null -> tPlane to false
-                    else -> continue
+    private fun imageWithPaintedPoints(pixels: Map<Int, Pixel>, points: List<ScenePoint>): ByteArray {
+        val rgb = ByteArray(config.width * config.height * 3) { 128.toByte() }
+        for ((index, pixel) in pixels) {
+            val offset = (pixel.v.roundToInt() * config.width + pixel.u.roundToInt()) * 3
+            for (channel in 0 until 3) rgb[offset + channel] = points[index].rgb255[channel].toByte()
+        }
+        return rgb
+    }
+
+    private fun luminance(rgb: ByteArray) = ByteArray(config.width * config.height) { p ->
+        val r = rgb[p * 3].toInt() and 0xFF
+        val g = rgb[p * 3 + 1].toInt() and 0xFF
+        val b = rgb[p * 3 + 2].toInt() and 0xFF
+        (0.299 * r + 0.587 * g + 0.114 * b).roundToInt().toByte()
+    }
+
+    private fun arCorePose(trueWorldFromCamera: RigidTransform): RigidTransform {
+        if (config.arPoseNoiseMetres <= 0) return trueWorldFromCamera
+        val noise = Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()) * config.arPoseNoiseMetres
+        return RigidTransform(trueWorldFromCamera.rotation, trueWorldFromCamera.translation + noise)
+    }
+
+    private fun depthFrame(worldFromCamera: RigidTransform): DepthFrame {
+        val depthIntrinsics = depthIntrinsics()
+        val depthMm = ShortArray(config.depthWidth * config.depthHeight)
+        val confidence = ByteArray(config.depthWidth * config.depthHeight)
+        for (v in 0 until config.depthHeight) {
+            for (u in 0 until config.depthWidth) {
+                val (depthMetres, isBox) = castDepthRay(worldFromCamera, depthIntrinsics, u, v) ?: continue
+                val index = v * config.depthWidth + u
+                if (random.nextDouble() < config.lowConfidenceFraction) {
+                    depthMm[index] = toMillimetres(depthMetres * 0.5)
+                    confidence[index] = 40
+                } else {
+                    depthMm[index] = toMillimetres(depthMetres + random.nextGaussian() * config.depthNoiseMetres)
+                    confidence[index] = (if (isBox) 255 else 220).toByte()
                 }
-                if (t > 8.0) continue
-                val i = v * c.depthWidth + u
-                if (rng.nextDouble() < c.lowConfidenceFraction) {
-                    depth[i] = (t * 500).roundToInt().coerceIn(1, 65535).toShort()
-                    conf[i] = 40
-                    continue
-                }
-                val noisy = t + rng.nextGaussian() * c.depthNoiseMetres
-                depth[i] = (noisy * 1000).roundToInt().coerceIn(1, 65535).toShort()
-                conf[i] = (if (isBox) 255 else 220).toByte()
             }
         }
-        return DepthFrame(depth, conf, di)
+        return DepthFrame(depthMm, confidence, depthIntrinsics)
     }
 
-    // verified pairs between each keyframe and its next few neighbours
-    private fun makePairs(observations: List<Map<Int, Pixel>>): List<VerifiedPair> {
+    private fun depthIntrinsics(): Intrinsics {
+        val scaleX = config.depthWidth.toDouble() / config.width
+        val scaleY = config.depthHeight.toDouble() / config.height
+        return Intrinsics(
+            (config.focal * scaleX).toFloat(), (config.focal * scaleY).toFloat(),
+            (config.width / 2.0 * scaleX).toFloat(), (config.height / 2.0 * scaleY).toFloat(),
+            config.depthWidth, config.depthHeight,
+        )
+    }
+
+    // depth along the camera z axis to the nearest of box and table, and whether it hit the box
+    private fun castDepthRay(worldFromCamera: RigidTransform, depthIntrinsics: Intrinsics, u: Int, v: Int): Pair<Double, Boolean>? {
+        // a ray with unit camera z, so the ray parameter is the depth
+        val cameraDirection = Vec3((u - depthIntrinsics.cx) / depthIntrinsics.fx.toDouble(), (v - depthIntrinsics.cy) / depthIntrinsics.fy.toDouble(), 1.0)
+        val objectDirection = objectFromWorld.rotation * (worldFromCamera.rotation * cameraDirection)
+        val objectOrigin = objectFromWorld.transform(worldFromCamera.translation)
+        val boxHit = rayEntersBoxAt(objectOrigin, objectDirection)
+        val tableHit = if (objectDirection.y < -1e-9) -objectOrigin.y / objectDirection.y else null
+        val nearest = when {
+            boxHit != null && (tableHit == null || boxHit <= tableHit) -> boxHit to true
+            tableHit != null -> tableHit to false
+            else -> return null
+        }
+        return nearest.takeIf { it.first <= MAX_DEPTH_METRES }
+    }
+
+    private fun toMillimetres(metres: Double): Short = (metres * 1000).roundToInt().coerceIn(1, 65535).toShort()
+
+    private fun neighbourPairs(pixelsByKeyframe: List<Map<Int, Pixel>>): List<VerifiedPair> {
         val pairs = ArrayList<VerifiedPair>()
-        for (i in observations.indices) {
-            for (j in i + 1..minOf(observations.size - 1, i + c.neighbourPairs)) {
-                val common = observations[i].keys.intersect(observations[j].keys).sorted()
-                if (common.size < 8) continue
-                val a = FloatArray(common.size * 2)
-                val b = FloatArray(common.size * 2)
-                common.forEachIndexed { k, id ->
-                    val pa = observations[i].getValue(id)
-                    val pb = observations[j].getValue(id)
-                    a[2 * k] = pa.u.toFloat()
-                    a[2 * k + 1] = pa.v.toFloat()
-                    b[2 * k] = pb.u.toFloat()
-                    b[2 * k + 1] = pb.v.toFloat()
-                }
+        for (i in pixelsByKeyframe.indices) {
+            for (j in i + 1..minOf(pixelsByKeyframe.size - 1, i + config.neighbourPairs)) {
+                val sharedPoints = pixelsByKeyframe[i].keys.intersect(pixelsByKeyframe[j].keys).sorted()
+                if (sharedPoints.size < MIN_SHARED_POINTS) continue
                 pairs += VerifiedPair(
-                    SyntheticScene.KEYFRAME_ID_OFFSET + i,
-                    SyntheticScene.KEYFRAME_ID_OFFSET + j,
-                    a,
-                    b,
-                    common.toIntArray(),
+                    keyframeA = SyntheticScene.KEYFRAME_ID_OFFSET + i,
+                    keyframeB = SyntheticScene.KEYFRAME_ID_OFFSET + j,
+                    pixelsA = packedUv(sharedPoints.map { pixelsByKeyframe[i].getValue(it) }),
+                    pixelsB = packedUv(sharedPoints.map { pixelsByKeyframe[j].getValue(it) }),
+                    trackIds = sharedPoints.toIntArray(),
                 )
             }
         }
         return pairs
+    }
+
+    private fun packedUv(pixels: List<Pixel>) = FloatArray(pixels.size * 2) { i ->
+        if (i % 2 == 0) pixels[i / 2].u.toFloat() else pixels[i / 2].v.toFloat()
+    }
+
+    private companion object {
+        const val MAX_DEPTH_METRES = 8.0
+        const val MIN_SHARED_POINTS = 8
     }
 }

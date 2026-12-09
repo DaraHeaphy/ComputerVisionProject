@@ -1,65 +1,63 @@
 package com.scantoar.sfm.backend
 
 import com.scantoar.sfm.backend.math.Mat3
-import com.scantoar.sfm.backend.math.Rigid
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Svd
 import com.scantoar.sfm.backend.math.Vec3
 import kotlin.math.sqrt
 
-// similarity transform p' = scale * r * p + t
-class Similarity(val scale: Double, val r: Mat3, val t: Vec3) {
-    // transforms a point
-    fun apply(p: Vec3): Vec3 = r * p * scale + t
+// target = scale * rotation * source + translation
+class Similarity(val scale: Double, val rotation: Mat3, val translation: Vec3) {
+    fun transform(point: Vec3): Vec3 = rotation * point * scale + translation
 
-    // re-expresses a cameraFromWorld pose in the target frame
-    fun transformPose(cameraFromSource: Rigid): Rigid {
-        val rNew = cameraFromSource.r * r.transpose()
-        return Rigid(rNew, cameraFromSource.t * scale - rNew * t)
+    // camera coordinates scale with the scene, so a camera keeps seeing the same pixels
+    fun transformCameraPose(cameraFromSource: RigidTransform): RigidTransform {
+        val newRotation = cameraFromSource.rotation * rotation.transpose()
+        return RigidTransform(newRotation, cameraFromSource.translation * scale - newRotation * translation)
     }
 }
 
-// umeyama similarity fitting between two point sets
 object Umeyama {
-    // least-squares similarity from src to dst, null for degenerate input
-    fun fit(src: List<Vec3>, dst: List<Vec3>): Similarity? {
-        require(src.size == dst.size)
-        val n = src.size
-        if (n < 3) return null
-        val muS = src.reduce(Vec3::plus) * (1.0 / n)
-        val muD = dst.reduce(Vec3::plus) * (1.0 / n)
 
-        // cross-covariance of the centred point sets
-        val sigma = DoubleArray(9)
-        var varS = 0.0
-        for (i in 0 until n) {
-            val s = src[i] - muS
-            val d = dst[i] - muD
-            varS += s dot s
-            val sv = doubleArrayOf(s.x, s.y, s.z)
-            val dv = doubleArrayOf(d.x, d.y, d.z)
-            for (r in 0 until 3) {
-                for (c in 0 until 3) sigma[r * 3 + c] += dv[r] * sv[c]
-            }
-        }
-        varS /= n
-        for (k in 0 until 9) sigma[k] /= n
-        if (varS < 1e-18) return null
+    // least-squares fit (umeyama 1991); null for fewer than three points or collinear points
+    fun fitSimilarity(source: List<Vec3>, target: List<Vec3>): Similarity? {
+        require(source.size == target.size)
+        if (source.size < 3) return null
+        val sourceCentroid = centroid(source)
+        val targetCentroid = centroid(target)
+        val sourceVariance = meanSquaredDistance(source, sourceCentroid)
+        if (sourceVariance < 1e-18) return null
 
-        val svd = Svd.decompose(sigma, 3, 3)
+        val svd = Svd.decompose(crossCovariance(source, sourceCentroid, target, targetCentroid), 3, 3)
+        val (s0, s1, s2) = svd.singularValues.toList()
         // collinear points leave the rotation about their line undetermined
-        if (svd.w[1] < 1e-9 * maxOf(svd.w[0], 1e-30)) return null
+        if (s1 < 1e-9 * maxOf(s0, 1e-30)) return null
+
         val u = Mat3(svd.u)
-        val vt = Mat3(svd.vt)
-        // flip the last axis if needed so the result is a rotation, not a reflection
-        val sign = if (u.determinant() * vt.determinant() < 0) -1.0 else 1.0
-        val flip = Mat3(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, sign))
-        val r = u * flip * vt
-        val scale = (svd.w[0] + svd.w[1] + sign * svd.w[2]) / varS
-        val t = muD - r * muS * scale
-        return Similarity(scale, r, t)
+        val vTransposed = Mat3(svd.vTransposed)
+        val reflectionSign = if (u.determinant() * vTransposed.determinant() < 0) -1.0 else 1.0
+        val rotation = u * Mat3.diagonal(1.0, 1.0, reflectionSign) * vTransposed
+        val scale = (s0 + s1 + reflectionSign * s2) / sourceVariance
+        return Similarity(scale, rotation, targetCentroid - rotation * sourceCentroid * scale)
     }
 
-    // root-mean-square distance between transformed src and dst
-    fun rmse(sim: Similarity, src: List<Vec3>, dst: List<Vec3>): Double =
-        sqrt(src.indices.sumOf { val e = sim.apply(src[it]) - dst[it]; e dot e } / src.size)
+    fun rootMeanSquareError(similarity: Similarity, source: List<Vec3>, target: List<Vec3>): Double =
+        sqrt(source.indices.sumOf { (similarity.transform(source[it]) - target[it]).let { e -> e dot e } } / source.size)
+
+    private fun centroid(points: List<Vec3>) = points.reduce(Vec3::plus) * (1.0 / points.size)
+
+    private fun meanSquaredDistance(points: List<Vec3>, centre: Vec3) =
+        points.sumOf { (it - centre).let { d -> d dot d } } / points.size
+
+    private fun crossCovariance(source: List<Vec3>, sourceCentroid: Vec3, target: List<Vec3>, targetCentroid: Vec3): DoubleArray {
+        val covariance = DoubleArray(9)
+        for (i in source.indices) {
+            val s = (source[i] - sourceCentroid).let { doubleArrayOf(it.x, it.y, it.z) }
+            val t = (target[i] - targetCentroid).let { doubleArrayOf(it.x, it.y, it.z) }
+            for (row in 0 until 3) {
+                for (col in 0 until 3) covariance[row * 3 + col] += t[row] * s[col] / source.size
+            }
+        }
+        return covariance
+    }
 }

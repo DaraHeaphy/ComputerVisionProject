@@ -1,8 +1,8 @@
 package com.scantoar.fusion
 
-import com.scantoar.sfm.backend.PointFilter
 import com.scantoar.sfm.backend.SfmBackend
 import com.scantoar.sfm.backend.SfmConfig
+import com.scantoar.sfm.backend.SparseReconstruction
 import com.scantoar.shared.FrontEnd
 import com.scantoar.shared.Keyframe
 import com.scantoar.shared.ReconstructionException
@@ -11,11 +11,12 @@ import com.scantoar.shared.ReconstructionResult
 import com.scantoar.shared.Reconstructor
 import com.scantoar.shared.ScanVolume
 import com.scantoar.shared.ScannedModel
+import com.scantoar.shared.VerifiedPair
 import java.util.concurrent.CancellationException
 
-// extra numbers for logging and evaluation beyond the shared report
+// numbers for logging and the evaluation that the shared report has no room for
 data class ReconstructionDiagnostics(
-    // why arcore poses were used, null when sfm poses were kept
+    // null when sfm poses were kept
     val fallbackReason: String?,
     val verifiedPairs: Int,
     val sparsePointsBeforeCrop: Int,
@@ -24,15 +25,12 @@ data class ReconstructionDiagnostics(
     val densePoints: Int,
     val depthKeyframesUsed: Int,
     val droppedDepthObservations: Long,
-    // wall-clock milliseconds per stage, in pipeline order
     val stageMillis: Map<String, Long>,
 )
 
-// a reconstruction result together with its diagnostics
 class DetailedReconstruction(val result: ReconstructionResult, val diagnostics: ReconstructionDiagnostics)
 
-// the team's reconstructor: matching, sfm, assembly, optional depth fusion and validation
-// opencv must be loaded first (OpenCVLoader.initLocal() on android); pass depthFusion = null for sparse only
+// opencv must be loaded first (OpenCVLoader.initLocal() on android); pass depthFusion = null for a sparse model only
 class SfmReconstructor(
     private val frontEnd: FrontEnd,
     private val sfmConfig: SfmConfig = SfmConfig(),
@@ -40,21 +38,20 @@ class SfmReconstructor(
     private val belowPlaneToleranceMetres: Double = 0.0,
 ) : Reconstructor {
 
-    // shared-contract entry point used by the app
     override fun reconstruct(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
         onProgress: (stage: String, fraction: Float) -> Unit,
-    ): ReconstructionResult = reconstructDetailed(keyframes, volume, onProgress).result
+    ): ReconstructionResult = reconstructWithDiagnostics(keyframes, volume, onProgress).result
 
-    // runs the pipeline and also returns diagnostics; unexpected errors become reconstruction exceptions
-    fun reconstructDetailed(
+    // the app only needs to catch reconstruction exceptions, so unexpected errors are wrapped as one
+    fun reconstructWithDiagnostics(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
         onProgress: (stage: String, fraction: Float) -> Unit = { _, _ -> },
     ): DetailedReconstruction {
         try {
-            return run(keyframes, volume, onProgress)
+            return PipelineRun(keyframes, volume, onProgress).execute()
         } catch (e: ReconstructionException) {
             throw e
         } catch (e: CancellationException) {
@@ -64,70 +61,81 @@ class SfmReconstructor(
         }
     }
 
-    // the pipeline itself, timed per stage
-    private fun run(
-        keyframes: List<Keyframe>,
-        volume: ScanVolume,
-        onProgress: (String, Float) -> Unit,
-    ): DetailedReconstruction {
-        val start = System.nanoTime()
-        val timings = LinkedHashMap<String, Long>()
+    private inner class PipelineRun(
+        private val keyframes: List<Keyframe>,
+        private val volume: ScanVolume,
+        private val onProgress: (String, Float) -> Unit,
+    ) {
+        private val startNanos = System.nanoTime()
+        private val stageMillis = LinkedHashMap<String, Long>()
 
-        // runs one stage, stopping first if the worker thread was interrupted
-        fun <T> stage(name: String, block: () -> T): T {
+        fun execute(): DetailedReconstruction {
+            val pairs = timedStage(STAGE_MATCH) { matchFeatures() }
+            val sparse = timedStage(STAGE_SFM) { SfmBackend(sfmConfig).reconstruct(keyframes, pairs, onProgress) }
+            val sparseModel = timedStage(STAGE_ASSEMBLE) { assembleSparseModel(sparse) }
+            val dense = densifyIfDepthAvailable(sparse)
+            val points = if (dense != null) sparseModel + dense.points else sparseModel
+            val model = ScannedModel(points.positions, points.colors)
+            timedStage(STAGE_VALIDATE) { ModelValidator.requireValidModel(model) }
+            return DetailedReconstruction(
+                ReconstructionResult(model, report(sparse, sparseModel)),
+                diagnostics(sparse, pairs, dense),
+            )
+        }
+
+        // the app cancels by interrupting the worker thread, so check between stages
+        private fun <T> timedStage(name: String, block: () -> T): T {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Reconstruction cancelled")
-            val t0 = System.nanoTime()
-            return block().also { timings[name] = (System.nanoTime() - t0) / 1_000_000 }
+            val stageStart = System.nanoTime()
+            return block().also { stageMillis[name] = (System.nanoTime() - stageStart) / 1_000_000 }
         }
 
-        val pairs = stage(STAGE_MATCH) {
+        private fun matchFeatures(): List<VerifiedPair> {
             onProgress(STAGE_MATCH, 0f)
-            frontEnd.match(keyframes).also { onProgress(STAGE_MATCH, 1f) }
+            return frontEnd.match(keyframes).also { onProgress(STAGE_MATCH, 1f) }
         }
-        val sparse = stage(STAGE_SFM) { SfmBackend(sfmConfig).reconstruct(keyframes, pairs, onProgress) }
 
-        val sparsePoints = stage(STAGE_ASSEMBLE) {
+        private fun assembleSparseModel(sparse: SparseReconstruction): ColoredPoints {
             onProgress(STAGE_ASSEMBLE, 0f)
-            ModelAssembler(belowPlaneToleranceMetres).assemble(sparse, volume).also { onProgress(STAGE_ASSEMBLE, 1f) }
-        }
-        if (sparsePoints.size == 0) {
-            throw ReconstructionException("None of the ${sparse.points.size} reconstructed points lie inside the scan volume")
+            val points = ModelAssembler(belowPlaneToleranceMetres).cropAndColourSparsePoints(sparse, volume)
+            onProgress(STAGE_ASSEMBLE, 1f)
+            if (points.size == 0) {
+                throw ReconstructionException("None of the ${sparse.points.size} reconstructed points lie inside the scan volume")
+            }
+            return points
         }
 
-        val dense = if (depthFusion != null && keyframes.any { it.depth != null }) {
-            stage(STAGE_DEPTH) {
+        private fun densifyIfDepthAvailable(sparse: SparseReconstruction): DepthFusion.Result? {
+            if (depthFusion == null || keyframes.none { it.depth != null }) return null
+            return timedStage(STAGE_DEPTH) {
                 DepthFusion(depthFusion).fuse(keyframes, sparse.cameraFromWorld, volume) { onProgress(STAGE_DEPTH, it) }
             }
-        } else {
-            null
         }
 
-        val points = if (dense != null) sparsePoints + dense.points else sparsePoints
-        val model = ScannedModel(points.positions, points.colors)
-        stage(STAGE_VALIDATE) { ModelValidator.validate(model) }
-
-        val errors = sparse.points.flatMap { p -> p.views.mapNotNull { PointFilter.reprojectionError(p.position, it) } }.sorted()
-        val report = ReconstructionReport(
+        private fun report(sparse: SparseReconstruction, sparseModel: ColoredPoints) = ReconstructionReport(
             poseSource = sparse.poseSource,
             registeredKeyframes = sparse.registeredKeyframes,
             totalKeyframes = keyframes.size,
-            sparsePoints = sparsePoints.size,
+            sparsePoints = sparseModel.size,
             meanReprojectionErrorPx = sparse.meanReprojectionErrorPx.toFloat(),
             arAlignmentRmseMetres = sparse.alignmentRmseMetres?.toFloat(),
-            processingMs = (System.nanoTime() - start) / 1_000_000,
+            processingMs = (System.nanoTime() - startNanos) / 1_000_000,
         )
-        val diagnostics = ReconstructionDiagnostics(
-            fallbackReason = sparse.fallbackReason,
-            verifiedPairs = pairs.size,
-            sparsePointsBeforeCrop = sparse.points.size,
-            medianReprojectionErrorPx = if (errors.isEmpty()) 0.0 else errors[errors.size / 2],
-            maxReprojectionErrorPx = errors.lastOrNull() ?: 0.0,
-            densePoints = dense?.points?.size ?: 0,
-            depthKeyframesUsed = dense?.keyframesUsed ?: 0,
-            droppedDepthObservations = dense?.droppedObservations ?: 0,
-            stageMillis = timings,
-        )
-        return DetailedReconstruction(ReconstructionResult(model, report), diagnostics)
+
+        private fun diagnostics(sparse: SparseReconstruction, pairs: List<VerifiedPair>, dense: DepthFusion.Result?): ReconstructionDiagnostics {
+            val errors = sparse.reprojectionErrorsPx.sorted()
+            return ReconstructionDiagnostics(
+                fallbackReason = sparse.fallbackReason,
+                verifiedPairs = pairs.size,
+                sparsePointsBeforeCrop = sparse.points.size,
+                medianReprojectionErrorPx = if (errors.isEmpty()) 0.0 else errors[errors.size / 2],
+                maxReprojectionErrorPx = errors.lastOrNull() ?: 0.0,
+                densePoints = dense?.points?.size ?: 0,
+                depthKeyframesUsed = dense?.keyframesUsed ?: 0,
+                droppedDepthObservations = dense?.droppedObservations ?: 0,
+                stageMillis = stageMillis,
+            )
+        }
     }
 
     companion object {

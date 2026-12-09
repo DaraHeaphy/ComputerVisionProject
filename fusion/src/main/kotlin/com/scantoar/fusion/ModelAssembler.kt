@@ -2,14 +2,14 @@ package com.scantoar.fusion
 
 import com.scantoar.sfm.backend.Pixel
 import com.scantoar.sfm.backend.SparseReconstruction
-import com.scantoar.sfm.backend.math.Rigid
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Vec3
 import com.scantoar.shared.Keyframe
 import com.scantoar.shared.ScanVolume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// coloured points in the scan volume's object frame
+// positions are in the scan volume's object frame; colours are rgb in [0, 1]
 class ColoredPoints(val positions: FloatArray, val colors: FloatArray) {
     init {
         require(positions.size == colors.size && positions.size % 3 == 0)
@@ -17,11 +17,22 @@ class ColoredPoints(val positions: FloatArray, val colors: FloatArray) {
 
     val size get() = positions.size / 3
 
-    // concatenates two point sets
     operator fun plus(other: ColoredPoints) = ColoredPoints(positions + other.positions, colors + other.colors)
 }
 
-// the scan volume as a crop box, tested in its object frame
+class ColoredPointsBuilder {
+    private val positions = ArrayList<Float>()
+    private val colors = ArrayList<Float>()
+
+    fun add(position: Vec3, rgb: FloatArray) {
+        positions += listOf(position.x.toFloat(), position.y.toFloat(), position.z.toFloat())
+        colors += rgb.toList()
+    }
+
+    fun build() = ColoredPoints(positions.toFloatArray(), colors.toFloatArray())
+}
+
+// the object frame has its origin at the bottom centre of the volume, on the support plane
 class VolumeCrop(volume: ScanVolume, private val belowPlaneToleranceMetres: Double = 0.0) {
     init {
         require(volume.sizeMetres.size == 3 && volume.sizeMetres.all { it > 0f && it.isFinite() }) {
@@ -29,46 +40,40 @@ class VolumeCrop(volume: ScanVolume, private val belowPlaneToleranceMetres: Doub
         }
     }
 
-    val objectFromWorld: Rigid = Rigid.fromColumnMajor(volume.worldFromObject).inverse()
-    private val halfX = volume.sizeMetres[0] / 2.0
+    val objectFromWorld: RigidTransform = RigidTransform.fromColumnMajor(volume.worldFromObject).inverse()
+    private val halfWidth = volume.sizeMetres[0] / 2.0
     private val height = volume.sizeMetres[1].toDouble()
-    private val halfZ = volume.sizeMetres[2] / 2.0
+    private val halfDepth = volume.sizeMetres[2] / 2.0
 
-    // true when an object-frame point is inside the box and above the support plane
-    fun contains(p: Vec3): Boolean =
-        abs(p.x) <= halfX && abs(p.z) <= halfZ && p.y >= -belowPlaneToleranceMetres && p.y <= height
+    fun containsObjectFramePoint(p: Vec3): Boolean =
+        abs(p.x) <= halfWidth && abs(p.z) <= halfDepth && p.y >= -belowPlaneToleranceMetres && p.y <= height
 }
 
-// turns sparse points into a coloured, cropped, object-frame point set (plan section 7, step 6)
 class ModelAssembler(private val belowPlaneToleranceMetres: Double = 0.0) {
 
-    // crops to the volume and colours each point from its earliest observing keyframe
-    fun assemble(sparse: SparseReconstruction, volume: ScanVolume): ColoredPoints {
+    fun cropAndColourSparsePoints(sparse: SparseReconstruction, volume: ScanVolume): ColoredPoints {
         val crop = VolumeCrop(volume, belowPlaneToleranceMetres)
-        val positions = ArrayList<Float>()
-        val colors = ArrayList<Float>()
+        val model = ColoredPointsBuilder()
         for (point in sparse.points) {
-            // the volume frame already has its origin at the bottom centre, so no rescaling
-            val local = crop.objectFromWorld.apply(point.position)
-            if (!crop.contains(local)) continue
-            val first = point.views.minBy { it.keyframe }
-            val rgb = sampleColor(sparse.keyframes[first.keyframe], first.pixel)
-            positions += listOf(local.x.toFloat(), local.y.toFloat(), local.z.toFloat())
-            colors += rgb.toList()
+            val objectPosition = crop.objectFromWorld.transform(point.position)
+            if (!crop.containsObjectFramePoint(objectPosition)) continue
+            // the earliest keyframe gives every point a deterministic colour
+            val earliest = point.views.minBy { it.keyframeIndex }
+            model.add(objectPosition, nearestPixelColour(sparse.keyframes[earliest.keyframeIndex], earliest.pixel))
         }
-        return ColoredPoints(positions.toFloatArray(), colors.toFloatArray())
+        return model.build()
     }
 
     companion object {
-        // nearest-pixel rgb in [0, 1], clamped to the image border
-        fun sampleColor(keyframe: Keyframe, pixel: Pixel): FloatArray {
-            val w = keyframe.intrinsics.width
-            val h = keyframe.intrinsics.height
-            require(keyframe.rgb.size == w * h * 3) { "Keyframe ${keyframe.id} RGB size does not match its intrinsics" }
-            val u = pixel.u.roundToInt().coerceIn(0, w - 1)
-            val v = pixel.v.roundToInt().coerceIn(0, h - 1)
-            val i = (v * w + u) * 3
-            return FloatArray(3) { (keyframe.rgb[i + it].toInt() and 0xFF) / 255f }
+        // clamped to the image border, because a point may reproject just outside it
+        fun nearestPixelColour(keyframe: Keyframe, pixel: Pixel): FloatArray {
+            val width = keyframe.intrinsics.width
+            val height = keyframe.intrinsics.height
+            require(keyframe.rgb.size == width * height * 3) { "Keyframe ${keyframe.id} RGB size does not match its intrinsics" }
+            val u = pixel.u.roundToInt().coerceIn(0, width - 1)
+            val v = pixel.v.roundToInt().coerceIn(0, height - 1)
+            val offset = (v * width + u) * 3
+            return FloatArray(3) { (keyframe.rgb[offset + it].toInt() and 0xFF) / 255f }
         }
     }
 }

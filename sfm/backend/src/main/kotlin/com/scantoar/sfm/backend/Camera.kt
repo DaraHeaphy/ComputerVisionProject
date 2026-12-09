@@ -1,32 +1,32 @@
 package com.scantoar.sfm.backend
 
-import com.scantoar.sfm.backend.math.Rigid
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Vec3
 import com.scantoar.shared.Intrinsics
 
-// 2d pixel position
 data class Pixel(val u: Double, val v: Double)
 
-// camera with known intrinsics and pose, opencv axes (x right, y down, z forward)
-class PosedCamera(val intrinsics: Intrinsics, val cameraFromWorld: Rigid) {
-    val centre: Vec3 by lazy { cameraFromWorld.inverse().t }
+// camera axes follow opencv: x right, y down, z forward
+class PosedCamera(val intrinsics: Intrinsics, val cameraFromWorld: RigidTransform) {
+    val centre: Vec3 by lazy { cameraFromWorld.inverse().translation }
 
-    // world point to camera coordinates
-    fun toCamera(p: Vec3): Vec3 = cameraFromWorld.apply(p)
+    fun toCameraFrame(worldPoint: Vec3): Vec3 = cameraFromWorld.transform(worldPoint)
 
-    // projects a world point to pixels, null if it is behind the camera
-    fun project(p: Vec3): Pixel? {
-        val c = toCamera(p)
-        if (c.z <= 1e-9) return null
+    fun projectOrNullIfBehind(worldPoint: Vec3): Pixel? {
+        val p = toCameraFrame(worldPoint)
+        if (p.z <= 1e-9) return null
         return Pixel(
-            intrinsics.fx * c.x / c.z + intrinsics.cx,
-            intrinsics.fy * c.y / c.z + intrinsics.cy,
+            intrinsics.fx * p.x / p.z + intrinsics.cx,
+            intrinsics.fy * p.y / p.z + intrinsics.cy,
         )
+    }
+
+    fun viewingRayThrough(pixel: Pixel): Vec3 {
+        val n = intrinsics.toNormalisedCoordinates(pixel)
+        return (cameraFromWorld.rotation.transpose() * Vec3(n.u, n.v, 1.0)).normalized()
     }
 }
 
-// pixel to normalised image coordinates
-fun Intrinsics.normalise(p: Pixel) = Pixel((p.u - cx) / fx, (p.v - cy) / fy)
+fun Intrinsics.toNormalisedCoordinates(pixel: Pixel) = Pixel((pixel.u - cx) / fx, (pixel.v - cy) / fy)
 
-// average of the two focal lengths
-fun Intrinsics.meanFocal() = (fx + fy) / 2.0
+fun Intrinsics.meanFocalLength() = (fx + fy) / 2.0
