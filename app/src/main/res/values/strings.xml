@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Scan-to-AR</string>
+    <string name="camera_permission_required">Camera access is needed to scan an object.</string>
+    <string name="allow_camera">Allow camera</string>
+    <string name="open_settings">Open settings</string>
+    <string name="waiting_for_arcore">Waiting for Google Play Services for AR…</string>
+    <string name="arcore_device_unsupported">This device does not support ARCore.</string>
+    <string name="arcore_unavailable">Google Play Services for AR could not start.</string>
+    <string name="camera_unavailable">The camera is unavailable. Close other camera apps and try again.</string>
+    <string name="retry_camera">Retry camera</string>
+    <string name="starting_camera">Starting the camera…</string>
+    <string name="tracking_ready">Tracking ready</string>
+    <string name="tracking_paused">Move the phone slowly to establish tracking.</string>
+    <string name="tracking_stopped">Tracking stopped.</string>
+    <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
+    <string name="place_scan_volume">Tap the surface at the base of the object to place the scan box.</string>
+    <string name="scan_volume_surface_not_found">Move the phone slowly to detect the surface, then tap it again.</string>
+    <string name="scan_volume_placed">Scan box placed. Tap another spot to move it.</string>
+    <string name="scan_volume_tracking_paused">Point the phone back at the surface to recover the scan box.</string>
+    <string name="start_scan">Start scan</string>
+    <string name="finish_scan">Finish scan</string>
+    <string name="start_new_scan">Start new scan</string>
+    <string name="scan_capture_progress">Keyframes: %1$d\nMove sideways around the object.</string>
+    <string name="scan_capture_finished">Scan finished. Keyframes: %1$d</string>
+    <string name="saving_scan_fixture">Saving scan fixture…</string>
+    <string name="scan_fixture_saved">Fixture saved: %1$s</string>
+    <string name="scan_fixture_save_failed">Could not save the fixture.</string>
+    <string name="scan_fixture_no_keyframes">Move around the object to capture keyframes before finishing.</string>
+    <string name="retry_scan_fixture_save">Retry save</string>
+</resources>
