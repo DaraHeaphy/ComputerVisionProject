@@ -6,7 +6,7 @@ pluginManagement {
     }
 }
 
-dependencyResolutionManagement {
+@Suppress("UnstableApiUsage") dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
@@ -14,4 +14,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ScanToAr"
-include(":app", ":shared", ":sfm:backend", ":fusion")
+include(":app", ":shared", ":sfm:frontend", ":storage", ":render")
+project(":storage").projectDir = file("app/storage")
+project(":render").projectDir = file("app/render")
