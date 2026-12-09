@@ -80,12 +80,19 @@ internal class ScanModelControls(
                     postReconstructionProgress(SfmReconstructor.STAGE_MATCH, fraction)
                 }.verifiedPairs
             })
-            val reconstruction = reconstructor.reconstruct(
+            val reconstruction = reconstructor.reconstructWithDiagnostics(
                 completedScan.keyframesInCaptureOrder,
                 completedScan.scanVolume,
                 ::postReconstructionProgress,
             )
-            SavedScan(reconstruction, System.currentTimeMillis())
+            val capturedDepthKeyframes = completedScan.keyframesInCaptureOrder.count { it.depth != null }
+            val diagnostics = reconstruction.diagnostics
+            Log.i(
+                "ScanModelControls",
+                "Depth keyframes captured: $capturedDepthKeyframes; fused: ${diagnostics.depthKeyframesUsed}; " +
+                    "depth points added: ${diagnostics.densePoints}",
+            )
+            SavedScan(reconstruction.result, System.currentTimeMillis())
         }) { reconstructedScan ->
             displayScan(reconstructedScan, isSaved = false)
         }
@@ -169,7 +176,13 @@ internal class ScanModelControls(
                 report.registeredKeyframes, report.totalKeyframes, report.meanReprojectionErrorPx, report.processingMs,
             )
         }
-        showStatus(listOf(modelSummary, savedStatus).filter { it.isNotEmpty() }.joinToString("\n"))
+        val depthPointCount = report?.let { pointCount - it.sparsePoints } ?: 0
+        val depthSummary = if (depthPointCount > 0) {
+            activity.getString(R.string.model_depth_point_count, depthPointCount)
+        } else {
+            ""
+        }
+        showStatus(listOf(modelSummary, depthSummary, savedStatus).filter { it.isNotEmpty() }.joinToString("\n"))
     }
 
     private fun returnToScan() {

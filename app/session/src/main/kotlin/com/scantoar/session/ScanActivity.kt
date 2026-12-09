@@ -297,7 +297,9 @@ class ScanActivity : Activity() {
             val updatedScanCaptureProgress = if (shouldFinishCurrentScan) {
                 if (keyframeScanCapture.isCapturing) keyframeScanCapture.finishScan() else null
             } else {
-                scanVolumePlacement.snapshotTrackedScanVolume()?.let(keyframeScanCapture::startNewScan)
+                scanVolumePlacement.snapshotTrackedScanVolume()?.let { trackedScanVolume ->
+                    keyframeScanCapture.startNewScan(trackedScanVolume, arCoreSessionController.isRawDepthEnabled)
+                }
             }
             dispatchScanCaptureProgressFromGlThread(updatedScanCaptureProgress, isScanCommandResult = true)
         }
