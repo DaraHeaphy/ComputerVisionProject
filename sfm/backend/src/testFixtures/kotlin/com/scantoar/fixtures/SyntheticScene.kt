@@ -92,12 +92,12 @@ private class SceneGenerator(private val config: SyntheticConfig) {
         val worldPoints = points.map { worldFromObject.transform(it.objectPosition) }
         val worldFromCameras = cameraPoses()
         val pixelsByKeyframe = worldFromCameras.map { observePoints(it, points, worldPoints) }
-        val keyframes = worldFromCameras.indices.map { k -> keyframe(k, worldFromCameras[k], pixelsByKeyframe[k], points) }
+        val keyframes = worldFromCameras.indices.map { k -> keyframeWithPaintedImageArCorePoseAndDepth(k, worldFromCameras[k], pixelsByKeyframe[k], points) }
         val volumeSize = SyntheticScene.VOLUME_SIZE
         return SyntheticScene(
             config = config,
             keyframes = keyframes,
-            pairs = neighbourPairs(pixelsByKeyframe),
+            pairs = verifiedPairsBetweenEachKeyframeAndNextNeighbours(pixelsByKeyframe),
             volume = ScanVolume(worldFromObject.toColumnMajor(), floatArrayOf(volumeSize, volumeSize, volumeSize)),
             worldFromObject = worldFromObject,
             worldPoints = worldPoints,
@@ -214,7 +214,7 @@ private class SceneGenerator(private val config: SyntheticConfig) {
         return Pixel(u, v)
     }
 
-    private fun keyframe(k: Int, worldFromCamera: RigidTransform, pixels: Map<Int, Pixel>, points: List<ScenePoint>): Keyframe {
+    private fun keyframeWithPaintedImageArCorePoseAndDepth(k: Int, worldFromCamera: RigidTransform, pixels: Map<Int, Pixel>, points: List<ScenePoint>): Keyframe {
         val rgb = imageWithPaintedPoints(pixels, points)
         return Keyframe(
             id = SyntheticScene.KEYFRAME_ID_OFFSET + k,
@@ -297,7 +297,7 @@ private class SceneGenerator(private val config: SyntheticConfig) {
 
     private fun toMillimetres(metres: Double): Short = (metres * 1000).roundToInt().coerceIn(1, 65535).toShort()
 
-    private fun neighbourPairs(pixelsByKeyframe: List<Map<Int, Pixel>>): List<VerifiedPair> {
+    private fun verifiedPairsBetweenEachKeyframeAndNextNeighbours(pixelsByKeyframe: List<Map<Int, Pixel>>): List<VerifiedPair> {
         val pairs = ArrayList<VerifiedPair>()
         for (i in pixelsByKeyframe.indices) {
             for (j in i + 1..minOf(pixelsByKeyframe.size - 1, i + config.neighbourPairs)) {
