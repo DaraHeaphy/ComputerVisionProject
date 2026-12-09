@@ -11,6 +11,7 @@ import android.widget.TextView
 import com.scantoar.R
 import com.scantoar.capture.CapturedScan
 import com.scantoar.fusion.SfmReconstructor
+import com.scantoar.sfm.frontend.FrontEndParameters
 import com.scantoar.sfm.frontend.OpenCvFrontEnd
 import com.scantoar.shared.ScannedModel
 import com.scantoar.storage.SavedScan
@@ -73,7 +74,7 @@ internal class ScanModelControls(
             return
         }
         runModelTask(R.string.reconstructing_model, R.string.reconstruction_failed, {
-            val frontEnd = OpenCvFrontEnd()
+            val frontEnd = OpenCvFrontEnd(FrontEndParameters(maximumOrbKeypointsPerImage = 10_000))
             val reconstructor = SfmReconstructor(frontEnd = { keyframes ->
                 frontEnd.matchKeyframesWithStatistics(keyframes) { fraction ->
                     postReconstructionProgress(SfmReconstructor.STAGE_MATCH, fraction)
