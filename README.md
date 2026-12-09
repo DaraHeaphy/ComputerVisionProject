@@ -15,7 +15,7 @@ The source roots are `app/session`, `app/render`, `app/storage`, `capture`, and
 
 The SfM back end (`:sfm:backend`) and model assembly/fusion (`:fusion`) are plain
 Kotlin/JVM modules that the app depends on, so they can be tested on a laptop
-without a phone. See [the back-end README](sfm/backend/README.md).
+without a phone.
 
 ```sh
 ./gradlew :sfm:backend:test :fusion:test :fusion:benchmark
