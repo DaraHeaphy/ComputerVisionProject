@@ -143,7 +143,7 @@ internal class KeyframeScanCapture {
     }
 
     private companion object {
-        const val MAX_KEYFRAMES_PER_SCAN = 40
+        const val MAX_KEYFRAMES_PER_SCAN = 64
         const val MIN_TRANSLATION_METRES = 0.05f
         const val MIN_TRANSLATION_METRES_SQUARED = MIN_TRANSLATION_METRES * MIN_TRANSLATION_METRES
         const val MIN_ROTATION_DEGREES = 10.0
