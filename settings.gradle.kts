@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ScanToAr"
-include(":app", ":shared")
+include(":app", ":shared", ":sfm:backend", ":fusion")
