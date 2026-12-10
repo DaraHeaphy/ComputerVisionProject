@@ -68,6 +68,8 @@
     <string name="show_surface_mesh">Show surface</string>
     <string name="model_report">%1$d points · %2$s poses · %3$d/%4$d frames\nMean error: %5$.2f px · %6$d ms</string>
     <string name="place_reconstructed_model">Surface detected. Tap where you want to place the model.</string>
+    <string name="adjust_reconstructed_model">Hold and drag to move the model. Twist with two fingers to rotate it. Tap to place it again.</string>
+    <string name="drag_reconstructed_model">Drag the model, then lift to place it.</string>
     <string name="save_model">Save model</string>
     <string name="saving_model">Saving model…</string>
     <string name="model_saved">Model saved on this device.</string>

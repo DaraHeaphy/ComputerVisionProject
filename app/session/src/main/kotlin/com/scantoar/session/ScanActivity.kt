@@ -264,7 +264,7 @@ class ScanActivity : Activity() {
     }
 
     private fun queueScanVolumeDragStart(holdPoint: ScanVolumeScreenPoint): Boolean {
-        if (!canAdjustPlacedScanVolume()) return false
+        if (!canMoveOrRotatePlacement()) return false
         isDraggingScanVolume = true
         didLastScanVolumeTapMissSurface = false
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queueDragStart(holdPoint) }
@@ -301,7 +301,7 @@ class ScanActivity : Activity() {
     }
 
     private fun queueScanVolumeTwist(deltaYawRadians: Float) {
-        if (!canAdjustPlacedScanVolume()) return
+        if (!canMoveOrRotatePlacement()) return
         cameraPreviewSurface.queueEvent {
             if (!keyframeScanCapture.isCapturing) scanVolumePlacement.rotateScanVolume(deltaYawRadians)
         }
@@ -506,9 +506,12 @@ class ScanActivity : Activity() {
         isCameraTrackingReady && scanVolumeAnchorTrackingState == TrackingState.TRACKING
 
     private fun canAdjustPlacedScanVolume(): Boolean =
+        canMoveOrRotatePlacement() && !scanModelControls.isShowingModel
+
+    private fun canMoveOrRotatePlacement(): Boolean =
         isCameraPreviewResumed && canStartScan() && latestScanProgressFromGlThread?.isCapturing != true &&
             !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement && !isDraggingScanVolume &&
-            !scanModelControls.isBusy && !scanModelControls.isShowingModel
+            !scanModelControls.isBusy && (!scanModelControls.isShowingModel || scanModelControls.isPlacingModel)
 
     private fun updateScanVolumeInstructions(isScanCapturing: Boolean) {
         val scanVolumeInstructionsResourceId = when {
@@ -519,8 +522,11 @@ class ScanActivity : Activity() {
             scanModelControls.isShowingModel && !scanModelControls.isPlacingModel -> null
             !hasDetectedHorizontalSurface -> R.string.scanning_for_surface
             didLastScanVolumeTapMissSurface -> R.string.scan_volume_surface_not_found
-            scanModelControls.isPlacingModel -> R.string.place_reconstructed_model
+            isDraggingScanVolume && scanModelControls.isPlacingModel -> R.string.drag_reconstructed_model
             isDraggingScanVolume -> R.string.scan_volume_dragging
+            scanModelControls.isPlacingModel && scanVolumeAnchorTrackingState == TrackingState.TRACKING ->
+                R.string.adjust_reconstructed_model
+            scanModelControls.isPlacingModel -> R.string.place_reconstructed_model
             scanVolumeAnchorTrackingState == TrackingState.TRACKING -> R.string.scan_volume_placed
             else -> R.string.place_scan_volume
         }
