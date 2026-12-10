@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.util.Log
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.scantoar.R
@@ -13,17 +15,17 @@ import com.scantoar.capture.CapturedScan
 import com.scantoar.fusion.SfmReconstructor
 import com.scantoar.sfm.frontend.FrontEndParameters
 import com.scantoar.sfm.frontend.OpenCvFrontEnd
-import com.scantoar.shared.ScannedModel
 import com.scantoar.storage.SavedScan
 import com.scantoar.storage.SavedScanStore
 import java.io.File
-import java.util.UUID
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 internal class ScanModelControls(
     private val activity: Activity,
-    private val showModelInCamera: (ScannedModel?, Boolean) -> Unit,
+    private val showReview: (ScanReviewDisplay?) -> Unit,
     private val onControlsChanged: () -> Unit,
 ) {
     private val modelWorker = Executors.newSingleThreadExecutor()
@@ -34,46 +36,93 @@ internal class ScanModelControls(
     }
     private val saveModelButton = Button(activity).apply {
         setText(R.string.save_model)
-        setOnClickListener { saveDisplayedModel() }
+        ScanUi.styleButton(this, primary = true)
+        setOnClickListener { askForScanName() }
     }
-    private val openModelButton = Button(activity).apply {
-        setText(R.string.open_saved_model)
-        setOnClickListener { chooseSavedModel() }
+    private val workingProgress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+        visibility = View.GONE
+        max = 100
     }
-    private val toggleSurfaceButton = Button(activity).apply {
-        setOnClickListener { toggleSurfaceDisplay() }
+    private val viewSelector = LinearLayout(activity)
+    private val viewButtons = ScanReviewView.entries.associateWith { reviewView ->
+        Button(activity).apply {
+            setText(reviewView.title)
+            ScanUi.styleButton(this)
+            setOnClickListener {
+                selectedView = reviewView
+                updateReviewDisplay()
+                updateButtons()
+            }
+            viewSelector.addView(this, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+    private val placeModelButton = Button(activity).apply {
+        ScanUi.styleButton(this, primary = true)
+        setOnClickListener {
+            isPlacingModel = !isPlacingModel
+            updateReviewDisplay()
+            onControlsChanged()
+        }
+    }
+    private val detailsButton = Button(activity).apply {
+        setText(R.string.scan_details)
+        ScanUi.styleButton(this)
+        setOnClickListener { showScanDetails() }
     }
     private val returnToScanButton = Button(activity).apply {
         setText(R.string.return_to_scan)
+        ScanUi.styleButton(this)
         setOnClickListener { returnToScan() }
     }
 
     private var displayedScan: SavedScan? = null
-    private var showSurfaceMesh = true
+    private var selectedView = ScanReviewView.POINTS
+    var isPlacingModel = false
+        private set
     private var displayedScanIsSaved = false
     private var closed = false
     var isBusy = false
         private set
     val isShowingModel: Boolean get() = displayedScan != null
+    val hasUnsavedModel: Boolean get() = isShowingModel && !displayedScanIsSaved
 
     fun attachTo(statusPanel: LinearLayout) {
         statusPanel.addView(modelStatus)
-        statusPanel.addView(toggleSurfaceButton)
-        statusPanel.addView(saveModelButton)
-        statusPanel.addView(openModelButton)
-        statusPanel.addView(returnToScanButton)
+        statusPanel.addView(workingProgress)
+        statusPanel.addView(viewSelector)
+        statusPanel.addView(LinearLayout(activity).apply {
+            addView(saveModelButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(placeModelButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        })
+        statusPanel.addView(LinearLayout(activity).apply {
+            addView(detailsButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(returnToScanButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        })
     }
 
-    fun updateButtons(canOpenSavedModels: Boolean) {
+    fun updateButtons() {
+        val availableViews = displayedScan?.availableReviewViews().orEmpty()
+        viewSelector.visibility = if (availableViews.size > 1) View.VISIBLE else View.GONE
+        viewButtons.forEach { (reviewView, button) ->
+            button.visibility = if (reviewView in availableViews) View.VISIBLE else View.GONE
+            button.isEnabled = !isBusy && selectedView != reviewView
+            button.isSelected = selectedView == reviewView
+            button.alpha = if (selectedView == reviewView) 1f else 0.72f
+            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (selectedView == reviewView) ScanUi.ACCENT else ScanUi.BUTTON_BACKGROUND,
+            )
+            button.setTextColor(if (selectedView == reviewView) ScanUi.BACKGROUND else Color.WHITE)
+        }
         saveModelButton.visibility = if (isShowingModel && !displayedScanIsSaved) View.VISIBLE else View.GONE
         saveModelButton.isEnabled = !isBusy
-        toggleSurfaceButton.visibility = if (displayedScan?.model?.indices != null) View.VISIBLE else View.GONE
-        toggleSurfaceButton.isEnabled = !isBusy
-        toggleSurfaceButton.setText(if (showSurfaceMesh) R.string.show_point_cloud else R.string.show_surface_mesh)
-        openModelButton.visibility = if (canOpenSavedModels) View.VISIBLE else View.GONE
-        openModelButton.isEnabled = !isBusy
+        placeModelButton.visibility = if (isShowingModel) View.VISIBLE else View.GONE
+        placeModelButton.isEnabled = !isBusy
+        placeModelButton.setText(if (isPlacingModel) R.string.review_model else R.string.place_model_in_ar)
+        detailsButton.visibility = if (isShowingModel) View.VISIBLE else View.GONE
+        detailsButton.isEnabled = !isBusy
         returnToScanButton.visibility = if (isShowingModel) View.VISIBLE else View.GONE
         returnToScanButton.isEnabled = !isBusy
+        workingProgress.visibility = if (isBusy) View.VISIBLE else View.GONE
     }
 
     fun reconstruct(completedScan: CapturedScan, isOpenCvReady: Boolean) {
@@ -102,7 +151,7 @@ internal class ScanModelControls(
             )
             SavedScan(reconstruction.result, System.currentTimeMillis())
         }) { reconstructedScan ->
-            displayScan(reconstructedScan, isSaved = false)
+            displayScan(reconstructedScan, savedName = null)
         }
     }
 
@@ -117,74 +166,114 @@ internal class ScanModelControls(
 
     private fun postReconstructionProgress(stage: String, fraction: Float) {
         val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
+        val message = when (stage) {
+            SfmReconstructor.STAGE_MATCH -> R.string.progress_matching
+            SfmReconstructor.STAGE_DEPTH -> R.string.progress_depth
+            SfmReconstructor.STAGE_VALIDATE -> R.string.progress_finishing
+            else -> R.string.progress_building
+        }
         activity.runOnUiThread {
-            if (!closed) showStatus(activity.getString(R.string.reconstruction_progress, stage, percent))
+            if (closed) return@runOnUiThread
+            workingProgress.isIndeterminate = stage != SfmReconstructor.STAGE_MATCH && stage != SfmReconstructor.STAGE_DEPTH
+            if (!workingProgress.isIndeterminate) workingProgress.progress = percent
+            showStatus(
+                if (workingProgress.isIndeterminate) activity.getString(message)
+                else activity.getString(R.string.reconstruction_progress, activity.getString(message), percent),
+            )
         }
     }
 
-    private fun saveDisplayedModel() {
+    private fun askForScanName() {
         val scanToSave = displayedScan ?: return
-        val scanName = "Scan ${scanToSave.createdAtEpochMilliseconds}-${UUID.randomUUID().toString().take(8)}"
-        runModelTask(R.string.saving_model, R.string.model_save_failed, {
-            savedScanStore.saveScan(scanName, scanToSave)
-        }) {
-            displayScan(scanToSave, isSaved = true)
+        val defaultName = formatScanDate(scanToSave)
+        val nameInput = EditText(activity).apply {
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(32))
+            setText(activity.getString(R.string.default_scan_name, defaultName))
+            selectAll()
         }
-    }
-
-    private fun chooseSavedModel() {
-        runModelTask(R.string.loading_models, R.string.model_load_failed, {
-            savedScanStore.listSavedScansNewestFirst().map { it.scanName }
-        }) { savedScanNames ->
-            restoreDisplayedScanStatus()
-            if (savedScanNames.isEmpty()) {
-                AlertDialog.Builder(activity).setMessage(R.string.no_saved_models)
-                    .setPositiveButton(android.R.string.ok, null).show()
-            } else {
-                AlertDialog.Builder(activity)
-                    .setTitle(R.string.open_saved_model)
-                    .setItems(savedScanNames.toTypedArray()) { _, selectedIndex ->
-                        loadSavedModel(savedScanNames[selectedIndex])
+        val padding = ScanUi.dp(activity, 24)
+        val inputPanel = LinearLayout(activity).apply {
+            setPadding(padding, 0, padding, 0)
+            addView(nameInput, LinearLayout.LayoutParams(-1, -2))
+        }
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.name_scan)
+            .setView(inputPanel)
+            .setPositiveButton(R.string.save_model, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create().apply {
+                setOnShowListener {
+                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val scanName = nameInput.text.toString().trim()
+                        when {
+                            scanName.isEmpty() -> nameInput.error = activity.getString(R.string.scan_name_required)
+                            scanName.toByteArray(Charsets.UTF_8).size > 60 ->
+                                nameInput.error = activity.getString(R.string.scan_name_too_long)
+                            else -> {
+                                dismiss()
+                                saveDisplayedModel(scanToSave, scanName)
+                            }
+                        }
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
+                }
+            }.show()
+    }
+
+    private fun saveDisplayedModel(scanToSave: SavedScan, requestedName: String) {
+        runModelTask(R.string.saving_model, R.string.model_save_failed, {
+            val existingNames = savedScanStore.listSavedScansNewestFirst().map { it.scanName }.toSet()
+            val scanName = generateSequence(1) { it + 1 }
+                .map { if (it == 1) requestedName else "$requestedName ($it)" }
+                .first { it !in existingNames }
+            savedScanStore.saveScan(scanName, scanToSave)
+            scanName
+        }) { scanName ->
+            displayScan(scanToSave, scanName)
         }
     }
 
-    private fun loadSavedModel(scanName: String) {
+    fun loadSavedModel(scanName: String) {
         runModelTask(R.string.loading_models, R.string.model_load_failed, {
             savedScanStore.loadScan(scanName)
         }) { loadedScan ->
-            displayScan(loadedScan, isSaved = true)
+            displayScan(loadedScan, scanName)
         }
     }
 
-    private fun displayScan(savedScan: SavedScan, isSaved: Boolean) {
-        if (displayedScan !== savedScan) showSurfaceMesh = true
+    private fun displayScan(savedScan: SavedScan, savedName: String?) {
+        if (displayedScan !== savedScan) {
+            selectedView = savedScan.availableReviewViews().last()
+            isPlacingModel = false
+        }
         displayedScan = savedScan
-        displayedScanIsSaved = isSaved
-        showModelInCamera(savedScan.model, showSurfaceMesh)
-        restoreDisplayedScanStatus()
+        displayedScanIsSaved = savedName != null
+        updateReviewDisplay()
+        val reviewTitle = if (savedName == null) activity.getString(R.string.scan_review_title)
+        else ScanUi.displayScanName(activity, savedName, formatScanDate(savedScan))
+        showStatus(reviewTitle)
     }
 
-    private fun toggleSurfaceDisplay() {
-        val model = displayedScan?.model ?: return
-        showSurfaceMesh = !showSurfaceMesh
-        showModelInCamera(model, showSurfaceMesh)
-        onControlsChanged()
+    private fun formatScanDate(scan: SavedScan): String =
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(scan.createdAtEpochMilliseconds))
+
+    private fun updateReviewDisplay() {
+        val scan = displayedScan ?: return
+        showReview(
+            ScanReviewDisplay(
+                model = scan.model,
+                drawSurface = selectedView == ScanReviewView.SURFACE,
+                pointLimit = scan.sparsePointCount().takeIf { selectedView == ScanReviewView.SFM },
+                placeInCamera = isPlacingModel,
+            ),
+        )
     }
 
-    private fun restoreDisplayedScanStatus() {
-        val scan = displayedScan
-        if (scan == null) {
-            clearStatusForNewScan()
-            return
-        }
+    private fun showScanDetails() {
+        val scan = displayedScan ?: return
         val pointCount = scan.model.vertices.size / 3
-        val savedStatus = if (displayedScanIsSaved) activity.getString(R.string.model_saved) else ""
         val report = scan.reconstructionReport
-        val modelSummary = if (report == null) {
+        val totalSummary = if (report == null) {
             activity.getString(R.string.model_point_count, pointCount)
         } else {
             activity.getString(
@@ -192,21 +281,42 @@ internal class ScanModelControls(
                 report.registeredKeyframes, report.totalKeyframes, report.meanReprojectionErrorPx, report.processingMs,
             )
         }
-        val depthPointCount = report?.let { pointCount - it.sparsePoints } ?: 0
-        val depthSummary = if (depthPointCount > 0) {
-            activity.getString(R.string.model_depth_point_count, depthPointCount)
-        } else {
-            ""
+        val details = buildList {
+            add(totalSummary)
+            scan.sparsePointCount()?.let {
+                add(activity.getString(R.string.sfm_point_count, it))
+                add(activity.getString(R.string.model_depth_point_count, pointCount - it))
+            }
+            val triangleIndices = scan.model.indices
+            add(
+                if (triangleIndices == null) activity.getString(R.string.no_surface_in_scan)
+                else activity.getString(R.string.model_triangle_count, triangleIndices.size / 3),
+            )
         }
-        val surfaceSummary = scan.model.indices?.let { activity.getString(R.string.model_triangle_count, it.size / 3) }
-        showStatus(listOfNotNull(modelSummary, depthSummary, surfaceSummary, savedStatus)
-            .filter { it.isNotEmpty() }.joinToString("\n"))
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.scan_details)
+            .setMessage(details.joinToString("\n"))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun returnToScan() {
+        if (hasUnsavedModel) {
+            AlertDialog.Builder(activity).setTitle(R.string.discard_scan_title)
+                .setMessage(R.string.discard_scan_message)
+                .setPositiveButton(R.string.leave_scan) { _, _ -> closeReview() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            closeReview()
+        }
+    }
+
+    private fun closeReview() {
         displayedScan = null
         displayedScanIsSaved = false
-        showModelInCamera(null, showSurfaceMesh)
+        isPlacingModel = false
+        showReview(null)
         clearStatusForNewScan()
         onControlsChanged()
     }
@@ -219,6 +329,7 @@ internal class ScanModelControls(
     ) {
         if (closed || isBusy) return
         isBusy = true
+        workingProgress.isIndeterminate = true
         showStatus(activity.getString(progressMessage))
         onControlsChanged()
         modelWorker.execute {

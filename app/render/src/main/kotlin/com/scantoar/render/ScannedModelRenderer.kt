@@ -69,7 +69,10 @@ class ScannedModelRenderer {
     }
 
     /** All matrices are 4x4 column-major. worldFromModelMatrix = anchor pose x the gesture transform. */
-    fun drawModel(projectionMatrix: FloatArray, viewMatrix: FloatArray, worldFromModelMatrix: FloatArray) {
+    fun drawModel(
+        projectionMatrix: FloatArray, viewMatrix: FloatArray, worldFromModelMatrix: FloatArray,
+        pointLimit: Int? = null,
+    ) {
         if (vertexCountOnGpu == 0) return
         Matrix.multiplyMM(viewFromModelMatrix, 0, viewMatrix, 0, worldFromModelMatrix, 0)
         Matrix.multiplyMM(modelViewProjectionMatrix, 0, projectionMatrix, 0, viewFromModelMatrix, 0)
@@ -83,7 +86,12 @@ class ScannedModelRenderer {
 
         drawWithDepthTestThenRestorePreviousDepthState(writeDepth = true) {
             val primitive = if (drawingSurfaceMesh) Gl.GL_TRIANGLES else Gl.GL_POINTS
-            Gl.glDrawArrays(primitive, 0, vertexCountOnGpu)
+            val drawCount = if (!drawingSurfaceMesh && pointLimit != null) {
+                pointLimit.coerceIn(0, vertexCountOnGpu)
+            } else {
+                vertexCountOnGpu
+            }
+            Gl.glDrawArrays(primitive, 0, drawCount)
         }
 
         Gl.glDisableVertexAttribArray(vertexPositionAttribute)

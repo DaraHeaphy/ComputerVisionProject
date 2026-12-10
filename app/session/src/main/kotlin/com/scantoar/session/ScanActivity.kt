@@ -2,6 +2,7 @@ package com.scantoar.session
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -29,7 +30,6 @@ import com.scantoar.R
 import com.scantoar.capture.CapturedScan
 import com.scantoar.capture.KeyframeScanCapture
 import com.scantoar.capture.KeyframeScanProgress
-import kotlin.math.roundToInt
 import org.opencv.android.OpenCVLoader
 
 class ScanActivity : Activity() {
@@ -46,6 +46,8 @@ class ScanActivity : Activity() {
     private lateinit var scanProgressTextView: TextView
     private lateinit var scanCaptureActionButton: Button
     private lateinit var retryFixtureSaveButton: Button
+    private lateinit var adjustScanBoxButton: Button
+    private lateinit var cameraStatusSection: LinearLayout
 
     private val keyframeScanCapture = KeyframeScanCapture()
     private val scanVolumePlacement = ScanVolumePlacement()
@@ -63,6 +65,7 @@ class ScanActivity : Activity() {
     private var latestScanProgressFromGlThread: KeyframeScanProgress? = null
     private var isAwaitingScanCommandResult = false
     private var scanFixtureSaveStatus: ScanFixtureSaveStatus? = null
+    private var areScanBoxControlsOpen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +92,12 @@ class ScanActivity : Activity() {
             onDragMove = ::queueScanVolumeDragMove,
             onDragEnd = ::queueScanVolumeDragEnd,
             onTwist = ::queueScanVolumeTwist,
+            onScroll = { offsetX, offsetY ->
+                if (scanModelControls.isShowingModel && !scanModelControls.isPlacingModel) {
+                    cameraPreviewSurface.queueEvent { arCoreCameraRenderer.orbitReview(offsetX, offsetY) }
+                    cameraPreviewSurface.requestRender()
+                }
+            },
         )
         scanVolumeSizeControls = ScanVolumeSizeControls(
             context = this,
@@ -98,14 +107,34 @@ class ScanActivity : Activity() {
         scanVolumeSizeControls.reportCurrentSize()
         scanModelControls = ScanModelControls(
             activity = this,
-            showModelInCamera = { model, showSurfaceMesh ->
-                cameraPreviewSurface.queueEvent { arCoreCameraRenderer.showModelOnGlThread(model, showSurfaceMesh) }
+            showReview = { display ->
+                cameraPreviewSurface.queueEvent { arCoreCameraRenderer.showModelOnGlThread(display) }
                 cameraPreviewSurface.requestRender()
             },
             onControlsChanged = ::updateScanCaptureControls,
         )
         setContentView(createCameraPreviewWithStatusOverlay())
         updateScanCaptureControls()
+        intent.getStringExtra(EXTRA_SAVED_SCAN_NAME)?.let(scanModelControls::loadSavedModel)
+    }
+
+    @Deprecated("Kept for Android versions below the predictive back API")
+    override fun onBackPressed() {
+        requestReturnHome()
+    }
+
+    private fun requestReturnHome() {
+        val hasUnsavedWork = latestScanProgressFromGlThread?.isCapturing == true ||
+            scanModelControls.isBusy || scanModelControls.hasUnsavedModel
+        if (!hasUnsavedWork) {
+            finish()
+            return
+        }
+        AlertDialog.Builder(this).setTitle(R.string.discard_scan_title)
+            .setMessage(R.string.discard_scan_message)
+            .setPositiveButton(R.string.leave_scan) { _, _ -> finish() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onResume() {
@@ -223,6 +252,7 @@ class ScanActivity : Activity() {
     private fun queueScanVolumePlacementTap(tap: ScanVolumeScreenPoint) {
         if (!isCameraPreviewResumed || !isCameraTrackingReady || isAwaitingScanCommandResult || isDraggingScanVolume) return
         if (latestScanProgressFromGlThread?.isCapturing == true || scanModelControls.isBusy) return
+        if (scanModelControls.isShowingModel && !scanModelControls.isPlacingModel) return
         isAwaitingScanVolumePlacement = true
         updateScanCaptureControls()
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queuePlacementTap(tap) }
@@ -418,17 +448,25 @@ class ScanActivity : Activity() {
 
     private fun updateScanCaptureControls() {
         val scanCaptureProgress = latestScanProgressFromGlThread
-        scanVolumeSizeControls.showWhileBoxCanBeResized(canAdjustPlacedScanVolume())
+        val showBoxControls = canAdjustPlacedScanVolume()
+        scanVolumeSizeControls.showWhileBoxCanBeResized(showBoxControls && areScanBoxControlsOpen)
+        adjustScanBoxButton.visibility = if (showBoxControls) View.VISIBLE else View.GONE
+        adjustScanBoxButton.setText(if (areScanBoxControlsOpen) R.string.hide_scan_box_controls else R.string.adjust_scan_box)
+        cameraStatusSection.visibility = if (scanModelControls.isBusy ||
+            scanModelControls.isShowingModel && !scanModelControls.isPlacingModel
+        ) View.GONE else View.VISIBLE
+        cameraStatusTextView.visibility = if (isCameraTrackingReady && didOpenCvNativeLibraryLoad) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
         updateScanVolumeInstructions(isScanCapturing = scanCaptureProgress?.isCapturing == true)
         updateScanCaptureActionButton(scanCaptureProgress)
         updateScanProgressText(scanCaptureProgress)
         retryFixtureSaveButton.visibility =
             if (scanFixtureSaveStatus is ScanFixtureSaveStatus.Failed) View.VISIBLE else View.GONE
         retryFixtureSaveButton.isEnabled = !isAwaitingScanCommandResult
-        scanModelControls.updateButtons(
-            canOpenSavedModels = scanCaptureProgress?.isCapturing != true && !isAwaitingScanCommandResult &&
-                !isAwaitingScanVolumePlacement && !isDraggingScanVolume,
-        )
+        scanModelControls.updateButtons()
     }
 
     private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
@@ -460,7 +498,7 @@ class ScanActivity : Activity() {
             !isCameraPreviewResumed || !isCameraTrackingReady -> null
             scanVolumeAnchorTrackingState == TrackingState.PAUSED -> R.string.scan_volume_tracking_paused
             scanModelControls.isBusy -> null
-            scanModelControls.isShowingModel -> R.string.place_reconstructed_model
+            scanModelControls.isShowingModel -> if (scanModelControls.isPlacingModel) R.string.place_reconstructed_model else null
             isScanCapturing -> null
             isDraggingScanVolume -> R.string.scan_volume_dragging
             didLastScanVolumeTapMissSurface -> R.string.scan_volume_surface_not_found
@@ -477,7 +515,9 @@ class ScanActivity : Activity() {
     }
 
     private fun updateScanProgressText(scanCaptureProgress: KeyframeScanProgress?) {
-        if (scanCaptureProgress == null || (!isCameraPreviewResumed && scanCaptureProgress.isCapturing)) {
+        if (scanCaptureProgress == null || scanModelControls.isBusy || scanModelControls.isShowingModel ||
+            (!isCameraPreviewResumed && scanCaptureProgress.isCapturing)
+        ) {
             scanProgressTextView.visibility = View.GONE
             return
         }
@@ -559,26 +599,44 @@ class ScanActivity : Activity() {
         }
         scanCaptureActionButton = Button(this).apply {
             visibility = View.GONE
+            ScanUi.styleButton(this, primary = true)
             setOnClickListener { queueStartOrFinishScan() }
+        }
+        adjustScanBoxButton = Button(this).apply {
+            ScanUi.styleButton(this)
+            setOnClickListener {
+                areScanBoxControlsOpen = !areScanBoxControlsOpen
+                updateScanCaptureControls()
+            }
+        }
+        val homeButton = Button(this).apply {
+            setText(R.string.home)
+            ScanUi.styleButton(this)
+            setOnClickListener { requestReturnHome() }
         }
         retryFixtureSaveButton = Button(this).apply {
             setText(R.string.retry_scan_fixture_save)
             visibility = View.GONE
             setOnClickListener { retrySavingCompletedScanFixture() }
         }
-        val statusPanelPaddingPixels = (16 * resources.displayMetrics.density).roundToInt()
+        cameraStatusSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(cameraStatusTextView)
+            addView(cameraStatusActionButton)
+        }
+        val statusPanelPaddingPixels = ScanUi.dp(this, 16)
         val cameraStatusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xD9000000.toInt())
+            background = ScanUi.roundedBackground(context, 0xEF0F1718.toInt(), 18)
             setPadding(
                 statusPanelPaddingPixels,
                 statusPanelPaddingPixels,
                 statusPanelPaddingPixels,
                 statusPanelPaddingPixels,
             )
-            addView(cameraStatusTextView)
-            addView(cameraStatusActionButton)
+            addView(cameraStatusSection)
             addView(scanVolumeInstructionsTextView)
+            addView(adjustScanBoxButton)
             scanVolumeSizeControls.attachTo(this)
             addView(scanProgressTextView)
             scanModelControls.attachTo(this)
@@ -588,6 +646,10 @@ class ScanActivity : Activity() {
         return FrameLayout(this).apply {
             addView(cameraPreviewSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(cameraStatusPanel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            addView(homeButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                topMargin = ScanUi.dp(context, 12)
+                marginStart = ScanUi.dp(context, 12)
+            })
         }
     }
 
@@ -597,7 +659,8 @@ class ScanActivity : Activity() {
         data class Failed(val completedScan: CapturedScan) : ScanFixtureSaveStatus
     }
 
-    private companion object {
+    companion object {
+        internal const val EXTRA_SAVED_SCAN_NAME = "saved_scan_name"
         const val TAG = "ScanActivity"
         const val CAMERA_PERMISSION_REQUEST_CODE = 1
         const val CAMERA_PERMISSION_REQUESTED_STATE_KEY = "camera_permission_requested"

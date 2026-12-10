@@ -8,7 +8,6 @@ import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.scantoar.render.ScanVolumeWireframeRenderer
 import com.scantoar.render.ScannedModelRenderer
-import com.scantoar.shared.ScannedModel
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -27,17 +26,22 @@ internal class ArCameraRenderer(
     private val projectionMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val worldFromModelMatrix = FloatArray(16)
-    private var displayedModel: ScannedModel? = null
-    private var showSurfaceMesh = true
+    private var reviewDisplay: ScanReviewDisplay? = null
+    private val reviewPreview = ScanReviewPreview()
     private var viewportWidthPixels = 0
     private var viewportHeightPixels = 0
     private var displayRotationAppliedToArCore: Int? = null
     private var arCoreSessionWithBoundCameraTexture: Session? = null
     private var hasLostCameraAccess = false
 
-    fun showModelOnGlThread(model: ScannedModel?, showSurfaceMesh: Boolean) {
-        displayedModel = model
-        this.showSurfaceMesh = showSurfaceMesh
+    fun showModelOnGlThread(display: ScanReviewDisplay?) {
+        reviewDisplay = display
+    }
+
+    fun orbitReview(offsetXPixels: Float, offsetYPixels: Float) {
+        if (viewportWidthPixels > 0) {
+            reviewPreview.orbit(offsetXPixels / viewportWidthPixels, offsetYPixels / viewportWidthPixels)
+        }
     }
 
     fun resetForResume() {
@@ -63,9 +67,15 @@ internal class ArCameraRenderer(
 
     override fun onDrawFrame(unusedGl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        if (viewportWidthPixels == 0 || viewportHeightPixels == 0) return
+        val review = reviewDisplay
+        if (review != null && !review.placeInCamera) {
+            reviewPreview.draw(review, scannedModelRenderer, viewportWidthPixels, viewportHeightPixels)
+            return
+        }
 
         val runningArCoreSession = sessionController.runningSession ?: return
-        if (hasLostCameraAccess || viewportWidthPixels == 0 || viewportHeightPixels == 0) return
+        if (hasLostCameraAccess) return
 
         bindCameraTextureToSessionIfNeeded(runningArCoreSession)
         updateArCoreDisplayGeometryIfNeeded(runningArCoreSession)
@@ -78,13 +88,13 @@ internal class ArCameraRenderer(
     }
 
     private fun drawScanOverlayWhenTracked(arCoreFrame: Frame) {
-        val model = displayedModel
-        scannedModelRenderer.uploadModelIfChanged(model, showSurfaceMesh)
+        val review = reviewDisplay
+        scannedModelRenderer.uploadModelIfChanged(review?.model, review?.drawSurface == true)
         val arCoreCamera = arCoreFrame.camera
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return
         arCoreCamera.getProjectionMatrix(projectionMatrix, 0, 0.02f, 20f)
         arCoreCamera.getViewMatrix(viewMatrix, 0)
-        if (model == null) {
+        if (review == null) {
             val worldFromBox = scanVolumePlacement.trackedScanBoxPose() ?: return
             scanVolumeWireframeRenderer.drawScanVolume(
                 worldFromBox,
@@ -95,9 +105,9 @@ internal class ArCameraRenderer(
             )
             return
         }
-        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
+        val worldFromObjectPose = scanVolumePlacement.trackedScanBoxPose() ?: return
         worldFromObjectPose.toMatrix(worldFromModelMatrix, 0)
-        scannedModelRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix)
+        scannedModelRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix, review.pointLimit)
     }
 
     private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {

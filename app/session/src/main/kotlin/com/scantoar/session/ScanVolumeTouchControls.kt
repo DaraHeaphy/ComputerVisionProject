@@ -14,6 +14,7 @@ internal class ScanVolumeTouchControls(
     private val onDragMove: (ScanVolumeScreenPoint) -> Unit,
     private val onDragEnd: (releasePoint: ScanVolumeScreenPoint?) -> Unit,
     private val onTwist: (deltaYawRadians: Float) -> Unit,
+    onScroll: (offsetXPixels: Float, offsetYPixels: Float) -> Unit,
 ) {
     private val twist = TwistAndPinchAccumulator()
     private var hasTwoFingerTouch = false
@@ -35,6 +36,13 @@ internal class ScanVolumeTouchControls(
             override fun onLongPress(event: MotionEvent) {
                 val holdPoint = screenPointFrom(event)
                 if (onHold(holdPoint)) dragStartPoint = holdPoint
+            }
+
+            override fun onScroll(
+                start: MotionEvent?, current: MotionEvent, distanceX: Float, distanceY: Float,
+            ): Boolean {
+                onScroll(distanceX, distanceY)
+                return true
             }
         },
     )
