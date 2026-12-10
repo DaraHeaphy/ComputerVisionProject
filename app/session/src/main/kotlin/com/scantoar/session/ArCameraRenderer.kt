@@ -85,8 +85,9 @@ internal class ArCameraRenderer(
         arCoreCamera.getProjectionMatrix(projectionMatrix, 0, 0.02f, 20f)
         arCoreCamera.getViewMatrix(viewMatrix, 0)
         if (model == null) {
+            val worldFromBox = scanVolumePlacement.trackedBoxPoseForRendering() ?: return
             scanVolumeWireframeRenderer.drawScanVolume(
-                scanVolumePlacement.scanVolumeAnchor,
+                worldFromBox,
                 scanVolumePlacement.scanVolumeSizeMetres,
                 isLockedForScanning = isScanCapturing(),
                 projectionMatrix = projectionMatrix,

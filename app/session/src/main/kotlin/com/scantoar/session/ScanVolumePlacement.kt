@@ -11,25 +11,74 @@ import com.google.ar.core.exceptions.ResourceExhaustedException
 import com.scantoar.render.ScanVolumeController
 import com.scantoar.shared.ScanVolume
 
-internal data class ScanVolumeTap(val xPixels: Float, val yPixels: Float)
+internal data class ScanVolumeScreenPoint(val xPixels: Float, val yPixels: Float)
 
 /** The renderer and placement commands use the same GL thread to access the anchor. */
 internal class ScanVolumePlacement {
-    var scanVolumeAnchor: Anchor? = null
-        private set
+    private var scanVolumeAnchor: Anchor? = null
+    private var scanVolumePlane: Plane? = null
     var scanVolumeSizeMetres = FloatArray(3) { ScanVolumeController.DEFAULT_EDGE_METRES }
         private set
-    private var pendingPlacementTap: ScanVolumeTap? = null
+    private var pendingPlacementTap: ScanVolumeScreenPoint? = null
+    private var pendingDragStart: ScanVolumeScreenPoint? = null
+    private var dragPointer: ScanVolumeScreenPoint? = null
+    private var shouldCommitDrag = false
+    private var planeDrag: ScanVolumePlaneDrag? = null
 
     val anchorTrackingState: TrackingState?
         get() = scanVolumeAnchor?.trackingState
 
-    fun queuePlacementTap(tap: ScanVolumeTap) {
+    fun queuePlacementTap(tap: ScanVolumeScreenPoint) {
         pendingPlacementTap = tap
     }
 
-    fun clearPendingPlacementTap() {
+    fun clearPendingInteractions() {
         pendingPlacementTap = null
+        cancelDrag()
+    }
+
+    fun queueDragStart(holdPoint: ScanVolumeScreenPoint) {
+        cancelDrag()
+        pendingDragStart = holdPoint
+    }
+
+    fun queueDragMove(pointer: ScanVolumeScreenPoint) {
+        dragPointer = pointer
+    }
+
+    fun queueDragRelease(pointer: ScanVolumeScreenPoint) {
+        dragPointer = pointer
+        shouldCommitDrag = true
+    }
+
+    fun cancelDrag() {
+        pendingDragStart = null
+        dragPointer = null
+        shouldCommitDrag = false
+        planeDrag = null
+    }
+
+    /** Returns true after processing a release so the activity can unlock the scan controls. */
+    fun updateDragOnTrackedPlane(frame: Frame, canMoveScanVolume: Boolean): Boolean {
+        if (pendingDragStart == null && planeDrag == null && !shouldCommitDrag) return false
+        val plane = scanVolumePlane?.let { it.subsumedBy ?: it }
+        val worldFromAnchor = trackedWorldFromObjectPose()
+        if (canMoveScanVolume && worldFromAnchor != null && plane?.trackingState == TrackingState.TRACKING) {
+            pendingDragStart?.let { holdPoint ->
+                planeDrag = ScanVolumePlaneDrag.begin(frame, plane, holdPoint, worldFromAnchor)
+                pendingDragStart = null
+            }
+            dragPointer?.let { pointer -> planeDrag?.updatePreview(frame, plane, pointer, worldFromAnchor) }
+            if (shouldCommitDrag) {
+                planeDrag?.previewPose(worldFromAnchor)?.let { previewPose ->
+                    if (plane.isPoseInPolygon(previewPose)) replaceAnchorOnPlane(plane, previewPose)
+                }
+            }
+        }
+
+        if (!shouldCommitDrag) return false
+        cancelDrag()
+        return true
     }
 
     fun resizeScanVolume(widthMetres: Float, heightMetres: Float, depthMetres: Float) {
@@ -42,11 +91,16 @@ internal class ScanVolumePlacement {
         return canPlaceScanVolume && placeOnHorizontalSurface(arCoreFrame, tap)
     }
 
-    private fun placeOnHorizontalSurface(arCoreFrame: Frame, tap: ScanVolumeTap): Boolean {
+    private fun placeOnHorizontalSurface(arCoreFrame: Frame, tap: ScanVolumeScreenPoint): Boolean {
         val surfaceHit = arCoreFrame.hitTest(tap.xPixels, tap.yPixels)
             .firstOrNull(::isHitInsideTrackedUpwardFacingPlane) ?: return false
+        val plane = surfaceHit.trackable as? Plane ?: return false
+        return replaceAnchorOnPlane(plane, surfaceHit.hitPose)
+    }
+
+    private fun replaceAnchorOnPlane(plane: Plane, worldFromObject: Pose): Boolean {
         val replacementAnchor = try {
-            surfaceHit.createAnchor()
+            plane.createAnchor(worldFromObject)
         } catch (_: NotTrackingException) {
             return false
         } catch (_: ResourceExhaustedException) {
@@ -55,12 +109,18 @@ internal class ScanVolumePlacement {
 
         scanVolumeAnchor?.detach()
         scanVolumeAnchor = replacementAnchor
+        scanVolumePlane = plane
         return true
     }
 
     fun trackedWorldFromObjectPose(): Pose? {
         val placedAnchor = scanVolumeAnchor ?: return null
         return if (placedAnchor.trackingState == TrackingState.TRACKING) placedAnchor.pose else null
+    }
+
+    fun trackedBoxPoseForRendering(): Pose? {
+        val worldFromAnchor = trackedWorldFromObjectPose() ?: return null
+        return planeDrag?.previewPose(worldFromAnchor) ?: worldFromAnchor
     }
 
     fun snapshotTrackedScanVolume(): ScanVolume? {

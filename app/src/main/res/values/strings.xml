@@ -15,7 +15,8 @@
     <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
     <string name="place_scan_volume">Tap the surface at the base of the object to place the scan box.</string>
     <string name="scan_volume_surface_not_found">Move the phone slowly to detect the surface, then tap it again.</string>
-    <string name="scan_volume_placed">Adjust the box to fit the object, or tap another spot to move it.</string>
+    <string name="scan_volume_placed">Hold and drag to move the box on this surface. Tap to place it again.</string>
+    <string name="scan_volume_dragging">Drag the box, then lift to place it.</string>
     <string name="scan_volume_width">Width</string>
     <string name="scan_volume_height">Height</string>
     <string name="scan_volume_depth">Depth</string>
