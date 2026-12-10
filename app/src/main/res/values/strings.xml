@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Scan-to-AR</string>
+    <string name="app_name">Obi-Juan Scanobi</string>
     <string name="home">Home</string>
     <string name="home_description">Scan a real object, then place its 3D model in your space.</string>
     <string name="new_scan">New scan</string>

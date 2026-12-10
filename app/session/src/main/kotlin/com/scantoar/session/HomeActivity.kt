@@ -10,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.scantoar.R
@@ -55,9 +56,19 @@ class HomeActivity : Activity() {
         isShowingLibrary = false
         val content = showPage()
         content.gravity = Gravity.CENTER_VERTICAL
-        content.addView(ScanUi.text(this, 38f, bold = true).apply { setText(R.string.app_name) })
         content.addView(
-            ScanUi.text(this, 16f, ScanUi.SECONDARY_TEXT).apply { setText(R.string.home_description) },
+            ImageView(this).apply {
+                setImageResource(R.drawable.obi_juan_scanobi_logo)
+                contentDescription = getString(R.string.app_name)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, ScanUi.dp(this, 250)),
+        )
+        content.addView(
+            ScanUi.text(this, 16f, ScanUi.SECONDARY_TEXT).apply {
+                gravity = Gravity.CENTER
+                setText(R.string.home_description)
+            },
             rowWithTopGap(8),
         )
         content.addView(action(R.string.new_scan, primary = true) { openScanner() }, rowWithTopGap(32))
