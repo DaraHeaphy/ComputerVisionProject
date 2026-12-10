@@ -88,6 +88,7 @@ class ScanActivity : Activity() {
             onHold = ::queueScanVolumeDragStart,
             onDragMove = ::queueScanVolumeDragMove,
             onDragEnd = ::queueScanVolumeDragEnd,
+            onTwist = ::queueScanVolumeTwist,
         )
         scanVolumeSizeControls = ScanVolumeSizeControls(
             context = this,
@@ -264,6 +265,13 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.requestRender()
     }
 
+    private fun queueScanVolumeTwist(deltaYawRadians: Float) {
+        if (!canAdjustPlacedScanVolume()) return
+        cameraPreviewSurface.queueEvent {
+            if (!keyframeScanCapture.isCapturing) scanVolumePlacement.rotateScanVolume(deltaYawRadians)
+        }
+    }
+
     private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
         val cameraTrackingState = arCoreFrame.camera.trackingState
         postCameraTrackingStatusIfChanged(cameraTrackingState)
@@ -286,7 +294,7 @@ class ScanActivity : Activity() {
     ): KeyframeScanProgress? {
         if (!keyframeScanCapture.isCapturing) return null
         if (anchorTrackingState == TrackingState.STOPPED) return keyframeScanCapture.finishScan()
-        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return null
+        val worldFromObjectPose = scanVolumePlacement.trackedScanBoxPose() ?: return null
         return keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame, worldFromObjectPose)
     }
 

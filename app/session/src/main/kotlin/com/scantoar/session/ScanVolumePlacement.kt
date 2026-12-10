@@ -10,6 +10,8 @@ import com.google.ar.core.exceptions.NotTrackingException
 import com.google.ar.core.exceptions.ResourceExhaustedException
 import com.scantoar.render.ScanVolumeController
 import com.scantoar.shared.ScanVolume
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal data class ScanVolumeScreenPoint(val xPixels: Float, val yPixels: Float)
 
@@ -17,6 +19,7 @@ internal data class ScanVolumeScreenPoint(val xPixels: Float, val yPixels: Float
 internal class ScanVolumePlacement {
     private var scanVolumeAnchor: Anchor? = null
     private var scanVolumePlane: Plane? = null
+    private var boxYawRadians = 0f
     var scanVolumeSizeMetres = FloatArray(3) { ScanVolumeController.DEFAULT_EDGE_METRES }
         private set
     private var pendingPlacementTap: ScanVolumeScreenPoint? = null
@@ -85,6 +88,10 @@ internal class ScanVolumePlacement {
         scanVolumeSizeMetres = floatArrayOf(widthMetres, heightMetres, depthMetres)
     }
 
+    fun rotateScanVolume(deltaYawRadians: Float) {
+        boxYawRadians += deltaYawRadians
+    }
+
     fun placePendingTapOnHorizontalSurface(arCoreFrame: Frame, canPlaceScanVolume: Boolean): Boolean? {
         val tap = pendingPlacementTap ?: return null
         pendingPlacementTap = null
@@ -95,7 +102,9 @@ internal class ScanVolumePlacement {
         val surfaceHit = arCoreFrame.hitTest(tap.xPixels, tap.yPixels)
             .firstOrNull(::isHitInsideTrackedUpwardFacingPlane) ?: return false
         val plane = surfaceHit.trackable as? Plane ?: return false
-        return replaceAnchorOnPlane(plane, surfaceHit.hitPose)
+        if (!replaceAnchorOnPlane(plane, surfaceHit.hitPose)) return false
+        boxYawRadians = 0f
+        return true
     }
 
     private fun replaceAnchorOnPlane(plane: Plane, worldFromObject: Pose): Boolean {
@@ -118,16 +127,21 @@ internal class ScanVolumePlacement {
         return if (placedAnchor.trackingState == TrackingState.TRACKING) placedAnchor.pose else null
     }
 
-    fun trackedBoxPoseForRendering(): Pose? {
+    fun trackedScanBoxPose(): Pose? {
         val worldFromAnchor = trackedWorldFromObjectPose() ?: return null
-        return planeDrag?.previewPose(worldFromAnchor) ?: worldFromAnchor
+        return applyBoxYaw(planeDrag?.previewPose(worldFromAnchor) ?: worldFromAnchor)
     }
 
     fun snapshotTrackedScanVolume(): ScanVolume? {
-        val worldFromObjectPose = trackedWorldFromObjectPose() ?: return null
+        val worldFromObjectPose = trackedWorldFromObjectPose()?.let(::applyBoxYaw) ?: return null
         val worldFromObjectMatrix = FloatArray(16)
         worldFromObjectPose.toMatrix(worldFromObjectMatrix, 0)
         return ScanVolume(worldFromObjectMatrix, scanVolumeSizeMetres.copyOf())
+    }
+
+    private fun applyBoxYaw(basePose: Pose): Pose {
+        val halfYaw = boxYawRadians / 2f
+        return basePose.compose(Pose.makeRotation(0f, sin(halfYaw), 0f, cos(halfYaw)))
     }
 
     private fun isHitInsideTrackedUpwardFacingPlane(hit: HitResult): Boolean {
