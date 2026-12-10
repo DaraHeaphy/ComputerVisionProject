@@ -24,14 +24,16 @@ internal data class KeyframeScanProgress(
 internal class KeyframeScanCapture {
     private val capturedKeyframes = mutableListOf<Keyframe>()
     private var scanVolumeAtStart: ScanVolume? = null
+    private var rawDepthCapture: ArCoreRawDepthCapture? = null
     private var objectFromLastAcceptedCameraPose: Pose? = null
 
     var isCapturing = false
         private set
 
-    fun startNewScan(scanVolume: ScanVolume): KeyframeScanProgress {
+    fun startNewScan(scanVolume: ScanVolume, isRawDepthEnabled: Boolean): KeyframeScanProgress {
         capturedKeyframes.clear()
         scanVolumeAtStart = scanVolume
+        rawDepthCapture = if (isRawDepthEnabled) ArCoreRawDepthCapture() else null
         objectFromLastAcceptedCameraPose = null
         isCapturing = true
         return KeyframeScanProgress(capturedKeyframes.size, isCapturing)
@@ -52,6 +54,7 @@ internal class KeyframeScanCapture {
         // The snapshot owns the completed frame list while the writer runs on a different thread.
         capturedKeyframes.clear()
         scanVolumeAtStart = null
+        rawDepthCapture = null
         objectFromLastAcceptedCameraPose = null
         return KeyframeScanProgress(capturedKeyframeCount, isCapturing, completedScan)
     }
@@ -72,6 +75,7 @@ internal class KeyframeScanCapture {
                 referenceScanVolume,
                 selectedObjectFromCameraPose,
             ),
+            rawDepthCapture = rawDepthCapture,
         ) ?: return null
 
         capturedKeyframes.add(acceptedKeyframe)
@@ -143,7 +147,7 @@ internal class KeyframeScanCapture {
     }
 
     private companion object {
-        const val MAX_KEYFRAMES_PER_SCAN = 40
+        const val MAX_KEYFRAMES_PER_SCAN = 128
         const val MIN_TRANSLATION_METRES = 0.05f
         const val MIN_TRANSLATION_METRES_SQUARED = MIN_TRANSLATION_METRES * MIN_TRANSLATION_METRES
         const val MIN_ROTATION_DEGREES = 10.0

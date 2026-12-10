@@ -14,6 +14,6 @@ pluginManagement {
 }
 
 rootProject.name = "ScanToAr"
-include(":app", ":shared", ":sfm:frontend", ":storage", ":render")
+include(":app", ":shared", ":sfm:backend", ":sfm:frontend", ":fusion", ":storage", ":render")
 project(":storage").projectDir = file("app/storage")
 project(":render").projectDir = file("app/render")

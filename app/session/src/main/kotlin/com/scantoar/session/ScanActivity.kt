@@ -38,6 +38,7 @@ class ScanActivity : Activity() {
     private lateinit var arCoreSessionController: ArSessionController
     private lateinit var scanFixtureRecorder: ScanFixtureRecorder
     private lateinit var arCoreCameraRenderer: ArCameraRenderer
+    private lateinit var scanModelControls: ScanModelControls
     private lateinit var cameraPreviewSurface: GLSurfaceView
     private lateinit var cameraStatusTextView: TextView
     private lateinit var cameraStatusActionButton: Button
@@ -76,10 +77,20 @@ class ScanActivity : Activity() {
             onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
         )
         cameraPreviewSurface.setEGLContextClientVersion(2)
+        cameraPreviewSurface.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         cameraPreviewSurface.setRenderer(arCoreCameraRenderer)
         cameraPreviewSurface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
         listenForScanVolumeTaps()
+        scanModelControls = ScanModelControls(
+            activity = this,
+            showModelInCamera = { model ->
+                cameraPreviewSurface.queueEvent { arCoreCameraRenderer.showModelOnGlThread(model) }
+                cameraPreviewSurface.requestRender()
+            },
+            onControlsChanged = ::updateScanCaptureControls,
+        )
         setContentView(createCameraPreviewWithStatusOverlay())
+        updateScanCaptureControls()
     }
 
     override fun onResume() {
@@ -95,6 +106,7 @@ class ScanActivity : Activity() {
     }
 
     override fun onDestroy() {
+        scanModelControls.close()
         arCoreSessionController.close()
         super.onDestroy()
     }
@@ -205,7 +217,7 @@ class ScanActivity : Activity() {
 
     private fun queueScanVolumePlacementTap(tap: ScanVolumeTap) {
         if (!isCameraPreviewResumed || !isCameraTrackingReady || isAwaitingScanCommandResult) return
-        if (latestScanProgressFromGlThread?.isCapturing == true) return
+        if (latestScanProgressFromGlThread?.isCapturing == true || scanModelControls.isBusy) return
         isAwaitingScanVolumePlacement = true
         updateScanCaptureControls()
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queuePlacementTap(tap) }
@@ -273,7 +285,9 @@ class ScanActivity : Activity() {
 
     private fun queueStartOrFinishScan() {
         if (!isCameraPreviewResumed || isAwaitingScanCommandResult) return
-        if (scanFixtureSaveStatus == ScanFixtureSaveStatus.Saving) return
+        if (scanFixtureSaveStatus == ScanFixtureSaveStatus.Saving || scanModelControls.isBusy ||
+            scanModelControls.isShowingModel
+        ) return
         val shouldFinishCurrentScan = latestScanProgressFromGlThread?.isCapturing == true
         if (!shouldFinishCurrentScan && (!canStartScan() || isAwaitingScanVolumePlacement)) return
 
@@ -281,9 +295,11 @@ class ScanActivity : Activity() {
         updateScanCaptureControls()
         cameraPreviewSurface.queueEvent {
             val updatedScanCaptureProgress = if (shouldFinishCurrentScan) {
-                keyframeScanCapture.finishScan()
+                if (keyframeScanCapture.isCapturing) keyframeScanCapture.finishScan() else null
             } else {
-                scanVolumePlacement.snapshotTrackedScanVolume()?.let(keyframeScanCapture::startNewScan)
+                scanVolumePlacement.snapshotTrackedScanVolume()?.let { trackedScanVolume ->
+                    keyframeScanCapture.startNewScan(trackedScanVolume, arCoreSessionController.isRawDepthEnabled)
+                }
             }
             dispatchScanCaptureProgressFromGlThread(updatedScanCaptureProgress, isScanCommandResult = true)
         }
@@ -311,13 +327,16 @@ class ScanActivity : Activity() {
         if (scanCaptureProgress.isCapturing && latestScanProgressFromGlThread?.isCapturing != true) {
             scanFixtureSaveStatus = null
             didLastScanVolumeTapMissSurface = false
+            scanModelControls.clearStatusForNewScan()
         }
 
-        if (scanCaptureProgress.newlyCompletedScan == null) {
+        val completedScan = scanCaptureProgress.newlyCompletedScan
+        if (completedScan == null) {
             latestScanProgressFromGlThread = scanCaptureProgress
         } else {
             latestScanProgressFromGlThread = scanCaptureProgress.copy(newlyCompletedScan = null)
             scanFixtureSaveStatus = ScanFixtureSaveStatus.Saving
+            scanModelControls.reconstruct(completedScan, didOpenCvNativeLibraryLoad)
         }
         updateScanCaptureControls()
     }
@@ -352,14 +371,19 @@ class ScanActivity : Activity() {
         retryFixtureSaveButton.visibility =
             if (scanFixtureSaveStatus is ScanFixtureSaveStatus.Failed) View.VISIBLE else View.GONE
         retryFixtureSaveButton.isEnabled = !isAwaitingScanCommandResult
+        scanModelControls.updateButtons(
+            canOpenSavedModels = scanCaptureProgress?.isCapturing != true && !isAwaitingScanCommandResult &&
+                !isAwaitingScanVolumePlacement,
+        )
     }
 
     private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
-        val shouldShowScanCaptureAction = isCameraPreviewResumed && (canStartScan() || isScanCapturing)
+        val shouldShowScanCaptureAction = isCameraPreviewResumed && (canStartScan() || isScanCapturing) &&
+            !scanModelControls.isShowingModel
         scanCaptureActionButton.visibility = if (shouldShowScanCaptureAction) View.VISIBLE else View.GONE
         scanCaptureActionButton.isEnabled = !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement &&
-            scanFixtureSaveStatus != ScanFixtureSaveStatus.Saving
+            scanFixtureSaveStatus != ScanFixtureSaveStatus.Saving && !scanModelControls.isBusy
         scanCaptureActionButton.setText(
             when {
                 isScanCapturing -> R.string.finish_scan
@@ -376,6 +400,8 @@ class ScanActivity : Activity() {
         val scanVolumeInstructionsResourceId = when {
             !isCameraPreviewResumed || !isCameraTrackingReady -> null
             scanVolumeAnchorTrackingState == TrackingState.PAUSED -> R.string.scan_volume_tracking_paused
+            scanModelControls.isBusy -> null
+            scanModelControls.isShowingModel -> R.string.place_reconstructed_model
             isScanCapturing -> null
             didLastScanVolumeTapMissSurface -> R.string.scan_volume_surface_not_found
             scanVolumeAnchorTrackingState == TrackingState.TRACKING -> R.string.scan_volume_placed
@@ -494,6 +520,7 @@ class ScanActivity : Activity() {
             addView(cameraStatusActionButton)
             addView(scanVolumeInstructionsTextView)
             addView(scanProgressTextView)
+            scanModelControls.attachTo(this)
             addView(retryFixtureSaveButton)
             addView(scanCaptureActionButton)
         }

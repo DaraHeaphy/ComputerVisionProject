@@ -6,6 +6,8 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.scantoar.render.ModelPointRenderer
+import com.scantoar.shared.ScannedModel
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -19,11 +21,20 @@ internal class ArCameraRenderer(
 ) : GLSurfaceView.Renderer {
     private val cameraBackgroundRenderer = CameraBackgroundRenderer()
     private val scanVolumeWireframeRenderer = ScanVolumeWireframeRenderer()
+    private val modelPointRenderer = ModelPointRenderer()
+    private val projectionMatrix = FloatArray(16)
+    private val viewMatrix = FloatArray(16)
+    private val worldFromModelMatrix = FloatArray(16)
+    private var displayedModel: ScannedModel? = null
     private var viewportWidthPixels = 0
     private var viewportHeightPixels = 0
     private var displayRotationAppliedToArCore: Int? = null
     private var arCoreSessionWithBoundCameraTexture: Session? = null
     private var hasLostCameraAccess = false
+
+    fun showModelOnGlThread(model: ScannedModel?) {
+        displayedModel = model
+    }
 
     fun resetForResume() {
         arCoreSessionWithBoundCameraTexture = null
@@ -35,6 +46,7 @@ internal class ArCameraRenderer(
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         cameraBackgroundRenderer.initialize()
         scanVolumeWireframeRenderer.initialize()
+        modelPointRenderer.createGlResources()
         arCoreSessionWithBoundCameraTexture = null
     }
 
@@ -58,14 +70,23 @@ internal class ArCameraRenderer(
         if (arCoreFrame.timestamp == 0L) return
         cameraBackgroundRenderer.draw(arCoreFrame)
         onFrame(arCoreFrame)
-        drawScanVolumeWhenTracked(arCoreFrame)
+        drawScanOverlayWhenTracked(arCoreFrame)
     }
 
-    private fun drawScanVolumeWhenTracked(arCoreFrame: Frame) {
+    private fun drawScanOverlayWhenTracked(arCoreFrame: Frame) {
+        val model = displayedModel
+        modelPointRenderer.uploadModelIfChanged(model)
         val arCoreCamera = arCoreFrame.camera
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return
         val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
-        scanVolumeWireframeRenderer.draw(arCoreCamera, worldFromObjectPose)
+        if (model == null) {
+            scanVolumeWireframeRenderer.draw(arCoreCamera, worldFromObjectPose)
+            return
+        }
+        arCoreCamera.getProjectionMatrix(projectionMatrix, 0, 0.02f, 20f)
+        arCoreCamera.getViewMatrix(viewMatrix, 0)
+        worldFromObjectPose.toMatrix(worldFromModelMatrix, 0)
+        modelPointRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix)
     }
 
     private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {

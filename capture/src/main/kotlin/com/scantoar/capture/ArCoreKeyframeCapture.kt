@@ -6,6 +6,7 @@ import com.google.ar.core.CameraIntrinsics
 import com.google.ar.core.Frame
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
+import com.scantoar.shared.DepthFrame
 import com.scantoar.shared.Intrinsics
 import com.scantoar.shared.Keyframe
 
@@ -18,6 +19,7 @@ internal object ArCoreKeyframeCapture {
         arCoreFrame: Frame,
         keyframeId: Int,
         scanWorldFromOpenGlCameraMatrix: FloatArray,
+        rawDepthCapture: ArCoreRawDepthCapture?,
     ): Keyframe? {
         val frameTimestampNanoseconds = arCoreFrame.timestamp
         val arCoreCamera = arCoreFrame.camera
@@ -38,6 +40,7 @@ internal object ArCoreKeyframeCapture {
                 keyframeId,
                 frameTimestampNanoseconds,
                 scanWorldFromOpenGlCameraMatrix,
+                rawDepthCapture?.tryCaptureDepthForKeyframe(arCoreFrame),
             )
         }
     }
@@ -48,6 +51,7 @@ internal object ArCoreKeyframeCapture {
         keyframeId: Int,
         frameTimestampNanoseconds: Long,
         scanWorldFromOpenGlCameraMatrix: FloatArray,
+        depthFrame: DepthFrame?,
     ): Keyframe {
         val cpuImageIntrinsics = copyCpuImageIntrinsicsFromArCore(arCoreCamera.imageIntrinsics)
         val intrinsicsMatchCpuImageDimensions =
@@ -64,6 +68,7 @@ internal object ArCoreKeyframeCapture {
             rgb = packedCameraPixels.rgb888Bytes,
             intrinsics = cpuImageIntrinsics,
             arWorldFromCamera = convertCameraMatrixToOpenCvAxes(scanWorldFromOpenGlCameraMatrix),
+            depth = depthFrame,
         )
     }
 
