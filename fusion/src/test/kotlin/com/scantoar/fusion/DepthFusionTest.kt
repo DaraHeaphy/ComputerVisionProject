@@ -3,10 +3,17 @@ package com.scantoar.fusion
 import com.scantoar.fixtures.OpenCvTestSupport
 import com.scantoar.fixtures.SyntheticConfig
 import com.scantoar.fixtures.SyntheticScene
+import com.scantoar.sfm.backend.math.Mat3
+import com.scantoar.sfm.backend.math.RigidTransform
 import com.scantoar.sfm.backend.math.Vec3
+import com.scantoar.shared.DepthFrame
+import com.scantoar.shared.Intrinsics
+import com.scantoar.shared.Keyframe
+import com.scantoar.shared.ScanVolume
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DepthFusionTest {
@@ -33,6 +40,29 @@ class DepthFusionTest {
             .fuse(scene.keyframes, trueCameraFromWorld, scene.volume).points
         val farFromSurface = { points: ColoredPoints -> SceneSurfaces.distancesToSurface(scene, points).count { it > 0.02 } }
         assertTrue(farFromSurface(strict) < farFromSurface(accepting))
+    }
+
+    @Test
+    fun `surface triangles leave the gap between two depth layers open`() {
+        val intrinsics = Intrinsics(30f, 30f, 1.5f, 0.5f, width = 4, height = 2)
+        val depth = DepthFrame(
+            shortArrayOf(400, 400, 600, 600, 400, 400, 600, 600),
+            ByteArray(8) { 0xFF.toByte() },
+            intrinsics,
+        )
+        val worldFromCamera = RigidTransform(Mat3.IDENTITY, Vec3(0.0, 0.05, -0.5))
+        val keyframes = List(2) { index ->
+            Keyframe(index, index.toLong(), ByteArray(8), ByteArray(24), intrinsics, worldFromCamera.toColumnMajor(), depth)
+        }
+        val volume = ScanVolume(RigidTransform.IDENTITY.toColumnMajor(), floatArrayOf(1f, 1f, 1f))
+        val result = DepthFusion().fuse(keyframes, List(2) { worldFromCamera.inverse() }, volume)
+        val triangleIndices = assertNotNull(result.triangleIndices)
+        val drawnLayers = triangleIndices.asList().chunked(3).map { triangle ->
+            val sides = triangle.map { vertexIndex -> result.points.positions[vertexIndex * 3 + 2] > 0f }.toSet()
+            assertEquals(1, sides.size, "triangle crosses the depth gap")
+            sides.single()
+        }.toSet()
+        assertEquals(setOf(false, true), drawnLayers)
     }
 
     @Test

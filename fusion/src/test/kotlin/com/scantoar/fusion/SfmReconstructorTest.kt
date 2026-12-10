@@ -39,7 +39,9 @@ class SfmReconstructorTest {
         assertTrue(report.meanReprojectionErrorPx < 2f)
         assertTrue(report.arAlignmentRmseMetres!! < 0.03f)
         assertTrue(report.processingMs >= 0)
-        assertNull(result.model.indices)
+        val triangleIndices = assertNotNull(result.model.indices)
+        assertTrue(triangleIndices.size >= 3)
+        assertTrue(triangleIndices.all { it in report.sparsePoints until result.model.vertices.size / 3 })
 
         val maxY = (1 until result.model.vertices.size step 3).maxOf { result.model.vertices[it] }
         assertEquals(0.2f, maxY, 0.01f)
@@ -51,6 +53,7 @@ class SfmReconstructorTest {
     fun `depth densification covers more of the object surface`() {
         val dense = SfmReconstructor(scene.frontEnd).reconstruct(scene.keyframes, scene.volume) { _, _ -> }.model
         val sparseOnly = SfmReconstructor(scene.frontEnd, depthFusion = null).reconstruct(scene.keyframes, scene.volume) { _, _ -> }.model
+        assertNull(sparseOnly.indices)
         val coverage = { model: ScannedModel ->
             SceneSurfaces.boxSurfaceCoverage(scene, ColoredPoints(model.vertices, model.colors), radiusMetres = 0.01)
         }
