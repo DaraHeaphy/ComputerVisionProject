@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 
 internal class ScanModelControls(
     private val activity: Activity,
-    private val showModelInCamera: (ScannedModel?) -> Unit,
+    private val showModelInCamera: (ScannedModel?, Boolean) -> Unit,
     private val onControlsChanged: () -> Unit,
 ) {
     private val modelWorker = Executors.newSingleThreadExecutor()
@@ -40,12 +40,16 @@ internal class ScanModelControls(
         setText(R.string.open_saved_model)
         setOnClickListener { chooseSavedModel() }
     }
+    private val toggleSurfaceButton = Button(activity).apply {
+        setOnClickListener { toggleSurfaceDisplay() }
+    }
     private val returnToScanButton = Button(activity).apply {
         setText(R.string.return_to_scan)
         setOnClickListener { returnToScan() }
     }
 
     private var displayedScan: SavedScan? = null
+    private var showSurfaceMesh = true
     private var displayedScanIsSaved = false
     private var closed = false
     var isBusy = false
@@ -54,6 +58,7 @@ internal class ScanModelControls(
 
     fun attachTo(statusPanel: LinearLayout) {
         statusPanel.addView(modelStatus)
+        statusPanel.addView(toggleSurfaceButton)
         statusPanel.addView(saveModelButton)
         statusPanel.addView(openModelButton)
         statusPanel.addView(returnToScanButton)
@@ -62,6 +67,9 @@ internal class ScanModelControls(
     fun updateButtons(canOpenSavedModels: Boolean) {
         saveModelButton.visibility = if (isShowingModel && !displayedScanIsSaved) View.VISIBLE else View.GONE
         saveModelButton.isEnabled = !isBusy
+        toggleSurfaceButton.visibility = if (displayedScan?.model?.indices != null) View.VISIBLE else View.GONE
+        toggleSurfaceButton.isEnabled = !isBusy
+        toggleSurfaceButton.setText(if (showSurfaceMesh) R.string.show_point_cloud else R.string.show_surface_mesh)
         openModelButton.visibility = if (canOpenSavedModels) View.VISIBLE else View.GONE
         openModelButton.isEnabled = !isBusy
         returnToScanButton.visibility = if (isShowingModel) View.VISIBLE else View.GONE
@@ -153,10 +161,18 @@ internal class ScanModelControls(
     }
 
     private fun displayScan(savedScan: SavedScan, isSaved: Boolean) {
+        if (displayedScan !== savedScan) showSurfaceMesh = true
         displayedScan = savedScan
         displayedScanIsSaved = isSaved
-        showModelInCamera(savedScan.model)
+        showModelInCamera(savedScan.model, showSurfaceMesh)
         restoreDisplayedScanStatus()
+    }
+
+    private fun toggleSurfaceDisplay() {
+        val model = displayedScan?.model ?: return
+        showSurfaceMesh = !showSurfaceMesh
+        showModelInCamera(model, showSurfaceMesh)
+        onControlsChanged()
     }
 
     private fun restoreDisplayedScanStatus() {
@@ -182,13 +198,15 @@ internal class ScanModelControls(
         } else {
             ""
         }
-        showStatus(listOf(modelSummary, depthSummary, savedStatus).filter { it.isNotEmpty() }.joinToString("\n"))
+        val surfaceSummary = scan.model.indices?.let { activity.getString(R.string.model_triangle_count, it.size / 3) }
+        showStatus(listOfNotNull(modelSummary, depthSummary, surfaceSummary, savedStatus)
+            .filter { it.isNotEmpty() }.joinToString("\n"))
     }
 
     private fun returnToScan() {
         displayedScan = null
         displayedScanIsSaved = false
-        showModelInCamera(null)
+        showModelInCamera(null, showSurfaceMesh)
         clearStatusForNewScan()
         onControlsChanged()
     }

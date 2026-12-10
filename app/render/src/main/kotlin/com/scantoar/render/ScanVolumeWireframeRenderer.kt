@@ -9,7 +9,7 @@ import com.google.ar.core.TrackingState
  * Draws the scan volume as the 12 edges of a box: cyan while it can still be adjusted, green once
  * locked for scanning. A unit box is uploaded once and stretched to the chosen size every frame.
  * Every function must be called on the GL thread, after [createGlResources], and after
- * [ModelPointRenderer.drawModel] in the same frame so the model's depth is already there.
+ * [ScannedModelRenderer.drawModel] in the same frame so the model's depth is already there.
  */
 class ScanVolumeWireframeRenderer {
     private var shaderProgram = 0

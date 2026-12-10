@@ -83,8 +83,8 @@ class ScanActivity : Activity() {
         listenForScanVolumeTaps()
         scanModelControls = ScanModelControls(
             activity = this,
-            showModelInCamera = { model ->
-                cameraPreviewSurface.queueEvent { arCoreCameraRenderer.showModelOnGlThread(model) }
+            showModelInCamera = { model, showSurfaceMesh ->
+                cameraPreviewSurface.queueEvent { arCoreCameraRenderer.showModelOnGlThread(model, showSurfaceMesh) }
                 cameraPreviewSurface.requestRender()
             },
             onControlsChanged = ::updateScanCaptureControls,
