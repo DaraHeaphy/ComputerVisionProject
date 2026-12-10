@@ -8,15 +8,17 @@ import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotTrackingException
 import com.google.ar.core.exceptions.ResourceExhaustedException
+import com.scantoar.render.ScanVolumeController
 import com.scantoar.shared.ScanVolume
-
-internal const val DEFAULT_SCAN_VOLUME_EDGE_METRES = 0.5f
 
 internal data class ScanVolumeTap(val xPixels: Float, val yPixels: Float)
 
 /** The renderer and placement commands use the same GL thread to access the anchor. */
 internal class ScanVolumePlacement {
-    private var scanVolumeAnchor: Anchor? = null
+    var scanVolumeAnchor: Anchor? = null
+        private set
+    var scanVolumeSizeMetres = FloatArray(3) { ScanVolumeController.DEFAULT_EDGE_METRES }
+        private set
     private var pendingPlacementTap: ScanVolumeTap? = null
 
     val anchorTrackingState: TrackingState?
@@ -28,6 +30,10 @@ internal class ScanVolumePlacement {
 
     fun clearPendingPlacementTap() {
         pendingPlacementTap = null
+    }
+
+    fun resizeScanVolume(widthMetres: Float, heightMetres: Float, depthMetres: Float) {
+        scanVolumeSizeMetres = floatArrayOf(widthMetres, heightMetres, depthMetres)
     }
 
     fun placePendingTapOnHorizontalSurface(arCoreFrame: Frame, canPlaceScanVolume: Boolean): Boolean? {
@@ -61,7 +67,7 @@ internal class ScanVolumePlacement {
         val worldFromObjectPose = trackedWorldFromObjectPose() ?: return null
         val worldFromObjectMatrix = FloatArray(16)
         worldFromObjectPose.toMatrix(worldFromObjectMatrix, 0)
-        return ScanVolume(worldFromObjectMatrix, FloatArray(3) { DEFAULT_SCAN_VOLUME_EDGE_METRES })
+        return ScanVolume(worldFromObjectMatrix, scanVolumeSizeMetres.copyOf())
     }
 
     private fun isHitInsideTrackedUpwardFacingPlane(hit: HitResult): Boolean {

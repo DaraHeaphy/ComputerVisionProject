@@ -8,8 +8,8 @@ import com.google.ar.core.TrackingState
 /**
  * Draws the scan volume as the 12 edges of a box: cyan while it can still be adjusted, green once
  * locked for scanning. A unit box is uploaded once and stretched to the chosen size every frame.
- * Every function must be called on the GL thread, after [createGlResources], and after
- * [ScannedModelRenderer.drawModel] in the same frame so the model's depth is already there.
+ * Call on the GL thread after [createGlResources]. To draw over a model, draw the model first
+ * so its depth can hide the box's far edges.
  */
 class ScanVolumeWireframeRenderer {
     private var shaderProgram = 0
@@ -45,7 +45,6 @@ class ScanVolumeWireframeRenderer {
     }
 
     /**
-     * Takes the values ScanVolumeController exposes (scanVolumeAnchor, scanVolumeSizeMetres, isLockedForScanning).
      * Matrices are 4x4 column-major, as ARCore's camera gives them. Draws nothing while the box is not tracked.
      */
     fun drawScanVolume(
@@ -76,7 +75,9 @@ class ScanVolumeWireframeRenderer {
 
         // Lines are hidden behind the model but never write depth, so they cannot hide it.
         drawWithDepthTestThenRestorePreviousDepthState(writeDepth = false) {
+            Gl.glLineWidth(3f)
             Gl.glDrawArrays(Gl.GL_LINES, 0, unitBoxEdgeEndpoints.size / 3)
+            Gl.glLineWidth(1f)
         }
 
         Gl.glDisableVertexAttribArray(vertexPositionAttribute)

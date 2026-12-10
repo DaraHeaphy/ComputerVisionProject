@@ -39,6 +39,7 @@ class ScanActivity : Activity() {
     private lateinit var scanFixtureRecorder: ScanFixtureRecorder
     private lateinit var arCoreCameraRenderer: ArCameraRenderer
     private lateinit var scanModelControls: ScanModelControls
+    private lateinit var scanVolumeSizeControls: ScanVolumeSizeControls
     private lateinit var cameraPreviewSurface: GLSurfaceView
     private lateinit var cameraStatusTextView: TextView
     private lateinit var cameraStatusActionButton: Button
@@ -72,6 +73,7 @@ class ScanActivity : Activity() {
         arCoreCameraRenderer = ArCameraRenderer(
             sessionController = arCoreSessionController,
             scanVolumePlacement = scanVolumePlacement,
+            isScanCapturing = { keyframeScanCapture.isCapturing },
             displayRotation = { cameraPreviewSurface.display?.rotation ?: Surface.ROTATION_0 },
             onFrame = ::reportTrackingAndCaptureKeyframeOnGlThread,
             onCameraUnavailable = ::pauseCameraPreviewAfterCameraLoss,
@@ -81,6 +83,12 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.setRenderer(arCoreCameraRenderer)
         cameraPreviewSurface.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
         listenForScanVolumeTaps()
+        scanVolumeSizeControls = ScanVolumeSizeControls(
+            context = this,
+            restoredSizeCentimetres = savedInstanceState?.getIntArray(SCAN_VOLUME_SIZE_STATE_KEY),
+            onSizeChanged = ::queueScanVolumeResize,
+        )
+        scanVolumeSizeControls.reportCurrentSize()
         scanModelControls = ScanModelControls(
             activity = this,
             showModelInCamera = { model, showSurfaceMesh ->
@@ -113,6 +121,7 @@ class ScanActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(CAMERA_PERMISSION_REQUESTED_STATE_KEY, hasRequestedCameraPermission)
+        outState.putIntArray(SCAN_VOLUME_SIZE_STATE_KEY, scanVolumeSizeControls.selectedSizeCentimetres())
         super.onSaveInstanceState(outState)
     }
 
@@ -221,6 +230,15 @@ class ScanActivity : Activity() {
         isAwaitingScanVolumePlacement = true
         updateScanCaptureControls()
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queuePlacementTap(tap) }
+    }
+
+    private fun queueScanVolumeResize(widthMetres: Float, heightMetres: Float, depthMetres: Float) {
+        cameraPreviewSurface.queueEvent {
+            if (!keyframeScanCapture.isCapturing) {
+                scanVolumePlacement.resizeScanVolume(widthMetres, heightMetres, depthMetres)
+            }
+        }
+        cameraPreviewSurface.requestRender()
     }
 
     private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
@@ -365,6 +383,11 @@ class ScanActivity : Activity() {
 
     private fun updateScanCaptureControls() {
         val scanCaptureProgress = latestScanProgressFromGlThread
+        scanVolumeSizeControls.showWhileBoxCanBeResized(
+            canResize = isCameraPreviewResumed && canStartScan() && scanCaptureProgress?.isCapturing != true &&
+                !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement &&
+                !scanModelControls.isBusy && !scanModelControls.isShowingModel,
+        )
         updateScanVolumeInstructions(isScanCapturing = scanCaptureProgress?.isCapturing == true)
         updateScanCaptureActionButton(scanCaptureProgress)
         updateScanProgressText(scanCaptureProgress)
@@ -519,6 +542,7 @@ class ScanActivity : Activity() {
             addView(cameraStatusTextView)
             addView(cameraStatusActionButton)
             addView(scanVolumeInstructionsTextView)
+            scanVolumeSizeControls.attachTo(this)
             addView(scanProgressTextView)
             scanModelControls.attachTo(this)
             addView(retryFixtureSaveButton)
@@ -540,5 +564,6 @@ class ScanActivity : Activity() {
         const val TAG = "ScanActivity"
         const val CAMERA_PERMISSION_REQUEST_CODE = 1
         const val CAMERA_PERMISSION_REQUESTED_STATE_KEY = "camera_permission_requested"
+        const val SCAN_VOLUME_SIZE_STATE_KEY = "scan_volume_size_centimetres"
     }
 }

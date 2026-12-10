@@ -6,6 +6,7 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.scantoar.render.ScanVolumeWireframeRenderer
 import com.scantoar.render.ScannedModelRenderer
 import com.scantoar.shared.ScannedModel
 import javax.microedition.khronos.egl.EGLConfig
@@ -15,6 +16,7 @@ import javax.microedition.khronos.opengles.GL10
 internal class ArCameraRenderer(
     private val sessionController: ArSessionController,
     private val scanVolumePlacement: ScanVolumePlacement,
+    private val isScanCapturing: () -> Boolean,
     private val displayRotation: () -> Int,
     private val onFrame: (Frame) -> Unit,
     private val onCameraUnavailable: (CameraNotAvailableException) -> Unit,
@@ -47,7 +49,7 @@ internal class ArCameraRenderer(
     override fun onSurfaceCreated(unusedGl: GL10?, unusedEglConfig: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         cameraBackgroundRenderer.initialize()
-        scanVolumeWireframeRenderer.initialize()
+        scanVolumeWireframeRenderer.createGlResources()
         scannedModelRenderer.createGlResources()
         arCoreSessionWithBoundCameraTexture = null
     }
@@ -80,13 +82,19 @@ internal class ArCameraRenderer(
         scannedModelRenderer.uploadModelIfChanged(model, showSurfaceMesh)
         val arCoreCamera = arCoreFrame.camera
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return
-        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
-        if (model == null) {
-            scanVolumeWireframeRenderer.draw(arCoreCamera, worldFromObjectPose)
-            return
-        }
         arCoreCamera.getProjectionMatrix(projectionMatrix, 0, 0.02f, 20f)
         arCoreCamera.getViewMatrix(viewMatrix, 0)
+        if (model == null) {
+            scanVolumeWireframeRenderer.drawScanVolume(
+                scanVolumePlacement.scanVolumeAnchor,
+                scanVolumePlacement.scanVolumeSizeMetres,
+                isLockedForScanning = isScanCapturing(),
+                projectionMatrix = projectionMatrix,
+                viewMatrix = viewMatrix,
+            )
+            return
+        }
+        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
         worldFromObjectPose.toMatrix(worldFromModelMatrix, 0)
         scannedModelRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix)
     }
