@@ -6,6 +6,7 @@ import com.scantoar.sfm.backend.math.Vec3
 import com.scantoar.shared.DepthFrame
 import com.scantoar.shared.Keyframe
 import com.scantoar.shared.ScanVolume
+import java.util.concurrent.CancellationException
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -22,7 +23,7 @@ data class DepthFusionConfig(
 
 // sparse voxel hash; each voxel keeps confidence-weighted sums of positions and colours
 class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int) {
-    private class Voxel {
+    private class Voxel(val id: Int) {
         var weightedX = 0.0
         var weightedY = 0.0
         var weightedZ = 0.0
@@ -41,15 +42,15 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
 
     val voxelCount get() = voxelsByKey.size
 
-    fun addObservation(position: Vec3, rgb: FloatArray, weight: Double, keyframeIndex: Int) {
-        if (!position.isFinite() || !(weight > 0.0) || !weight.isFinite()) return
-        val key = keyFor(position) ?: return
+    internal fun addObservation(position: Vec3, rgb: FloatArray, weight: Double, keyframeIndex: Int): Int {
+        if (!position.isFinite() || !(weight > 0.0) || !weight.isFinite()) return MISSING_DEPTH_VOXEL
+        val key = keyFor(position) ?: return MISSING_DEPTH_VOXEL
         val voxel = voxelsByKey[key] ?: run {
             if (voxelsByKey.size >= maxVoxels) {
                 observationsDroppedAtCap++
-                return
+                return MISSING_DEPTH_VOXEL
             }
-            Voxel().also { voxelsByKey[key] = it }
+            Voxel(voxelsByKey.size).also { voxelsByKey[key] = it }
         }
         voxel.weightedX += position.x * weight
         voxel.weightedY += position.y * weight
@@ -63,19 +64,25 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
             voxel.keyframeCount++
             voxel.lastKeyframe = keyframeIndex
         }
+        return voxel.id
     }
 
-    fun weightedCentroidsSeenBy(minKeyframes: Int): ColoredPoints {
+    fun weightedCentroidsSeenBy(minKeyframes: Int): ColoredPoints = exportSurfaceVertices(minKeyframes).points
+
+    internal fun exportSurfaceVertices(minKeyframes: Int): FusedSurfaceVertices {
         val points = ColoredPointsBuilder()
+        val vertexIndexByVoxelId = IntArray(voxelCount) { MISSING_DEPTH_VOXEL }
+        var vertexCount = 0
         for (voxel in voxelsByKey.values) {
             if (voxel.keyframeCount < minKeyframes) continue
+            vertexIndexByVoxelId[voxel.id] = vertexCount++
             val w = voxel.totalWeight
             points.add(
                 Vec3(voxel.weightedX / w, voxel.weightedY / w, voxel.weightedZ / w),
                 floatArrayOf((voxel.weightedR / w).toFloat(), (voxel.weightedG / w).toFloat(), (voxel.weightedB / w).toFloat()),
             )
         }
-        return points.build()
+        return FusedSurfaceVertices(points.build(), vertexIndexByVoxelId)
     }
 
     // 21 signed bits per axis; null for points too far away to pack
@@ -96,7 +103,13 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
 // densifies the sparse model with arcore raw depth; keyframes without depth or pose are skipped
 class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
 
-    class Result(val points: ColoredPoints, val voxelsAllocated: Int, val droppedObservations: Long, val keyframesUsed: Int)
+    class Result(
+        val points: ColoredPoints,
+        val voxelsAllocated: Int,
+        val droppedObservations: Long,
+        val keyframesUsed: Int,
+        val triangleIndices: IntArray? = null,
+    )
 
     fun fuse(
         keyframes: List<Keyframe>,
@@ -108,17 +121,23 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
         require(config.pixelStride >= 1)
         val crop = VolumeCrop(volume)
         val grid = VoxelGrid(config.voxelSizeMetres, config.maxVoxels)
+        val surfaceMesh = DepthSurfaceMeshBuilder(config.voxelSizeMetres)
         var keyframesUsed = 0
         for ((k, keyframe) in keyframes.withIndex()) {
+            if (Thread.currentThread().isInterrupted) throw CancellationException("Depth fusion cancelled")
             onProgress(k.toFloat() / keyframes.size)
             val depth = keyframe.depth ?: continue
             val pose = cameraFromWorld[k] ?: continue
             requireDepthMatchesIntrinsics(keyframe, depth)
-            addKeyframeDepth(grid, crop, k, keyframe, depth, crop.objectFromWorld.afterApplying(pose.inverse()))
+            val voxelIdsByDepthPixel =
+                addKeyframeDepth(grid, crop, k, keyframe, depth, crop.objectFromWorld.afterApplying(pose.inverse()))
+            surfaceMesh.observeDepthImage(depth, voxelIdsByDepthPixel, config.pixelStride, k)
             keyframesUsed++
         }
+        val surfaceVertices = grid.exportSurfaceVertices(config.minKeyframesPerVoxel)
+        val triangleIndices = surfaceMesh.buildTriangleIndices(surfaceVertices)
         onProgress(1f)
-        return Result(grid.weightedCentroidsSeenBy(config.minKeyframesPerVoxel), grid.voxelCount, grid.observationsDroppedAtCap, keyframesUsed)
+        return Result(surfaceVertices.points, grid.voxelCount, grid.observationsDroppedAtCap, keyframesUsed, triangleIndices)
     }
 
     private fun addKeyframeDepth(
@@ -128,9 +147,10 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
         keyframe: Keyframe,
         depth: DepthFrame,
         objectFromCamera: RigidTransform,
-    ) {
+    ): IntArray {
         val minConfidence255 = (config.minConfidence * 255f).roundToInt()
         val width = depth.intrinsics.width
+        val voxelIdsByDepthPixel = IntArray(depth.depthMm.size) { MISSING_DEPTH_VOXEL }
         for (v in 0 until depth.intrinsics.height step config.pixelStride) {
             for (u in 0 until width step config.pixelStride) {
                 val index = v * width + u
@@ -142,9 +162,10 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
                 val objectPoint = objectFromCamera.transform(cameraPoint)
                 if (!crop.containsObjectFramePoint(objectPoint)) continue
                 val colour = ModelAssembler.nearestPixelColour(keyframe, colourPixelOf(keyframe, cameraPoint))
-                grid.addObservation(objectPoint, colour, confidence255 / 255.0, keyframeIndex)
+                voxelIdsByDepthPixel[index] = grid.addObservation(objectPoint, colour, confidence255 / 255.0, keyframeIndex)
             }
         }
+        return voxelIdsByDepthPixel
     }
 
     private fun backProject(depth: DepthFrame, u: Int, v: Int, depthMetres: Double): Vec3 {

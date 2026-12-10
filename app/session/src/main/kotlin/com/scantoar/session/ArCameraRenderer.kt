@@ -6,7 +6,8 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
-import com.scantoar.render.ModelPointRenderer
+import com.scantoar.render.ScanVolumeWireframeRenderer
+import com.scantoar.render.ScannedModelRenderer
 import com.scantoar.shared.ScannedModel
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -15,25 +16,28 @@ import javax.microedition.khronos.opengles.GL10
 internal class ArCameraRenderer(
     private val sessionController: ArSessionController,
     private val scanVolumePlacement: ScanVolumePlacement,
+    private val isScanCapturing: () -> Boolean,
     private val displayRotation: () -> Int,
     private val onFrame: (Frame) -> Unit,
     private val onCameraUnavailable: (CameraNotAvailableException) -> Unit,
 ) : GLSurfaceView.Renderer {
     private val cameraBackgroundRenderer = CameraBackgroundRenderer()
     private val scanVolumeWireframeRenderer = ScanVolumeWireframeRenderer()
-    private val modelPointRenderer = ModelPointRenderer()
+    private val scannedModelRenderer = ScannedModelRenderer()
     private val projectionMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val worldFromModelMatrix = FloatArray(16)
     private var displayedModel: ScannedModel? = null
+    private var showSurfaceMesh = true
     private var viewportWidthPixels = 0
     private var viewportHeightPixels = 0
     private var displayRotationAppliedToArCore: Int? = null
     private var arCoreSessionWithBoundCameraTexture: Session? = null
     private var hasLostCameraAccess = false
 
-    fun showModelOnGlThread(model: ScannedModel?) {
+    fun showModelOnGlThread(model: ScannedModel?, showSurfaceMesh: Boolean) {
         displayedModel = model
+        this.showSurfaceMesh = showSurfaceMesh
     }
 
     fun resetForResume() {
@@ -45,8 +49,8 @@ internal class ArCameraRenderer(
     override fun onSurfaceCreated(unusedGl: GL10?, unusedEglConfig: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         cameraBackgroundRenderer.initialize()
-        scanVolumeWireframeRenderer.initialize()
-        modelPointRenderer.createGlResources()
+        scanVolumeWireframeRenderer.createGlResources()
+        scannedModelRenderer.createGlResources()
         arCoreSessionWithBoundCameraTexture = null
     }
 
@@ -75,18 +79,25 @@ internal class ArCameraRenderer(
 
     private fun drawScanOverlayWhenTracked(arCoreFrame: Frame) {
         val model = displayedModel
-        modelPointRenderer.uploadModelIfChanged(model)
+        scannedModelRenderer.uploadModelIfChanged(model, showSurfaceMesh)
         val arCoreCamera = arCoreFrame.camera
         if (arCoreCamera.trackingState != TrackingState.TRACKING) return
-        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
-        if (model == null) {
-            scanVolumeWireframeRenderer.draw(arCoreCamera, worldFromObjectPose)
-            return
-        }
         arCoreCamera.getProjectionMatrix(projectionMatrix, 0, 0.02f, 20f)
         arCoreCamera.getViewMatrix(viewMatrix, 0)
+        if (model == null) {
+            val worldFromBox = scanVolumePlacement.trackedScanBoxPose() ?: return
+            scanVolumeWireframeRenderer.drawScanVolume(
+                worldFromBox,
+                scanVolumePlacement.scanVolumeSizeMetres,
+                isLockedForScanning = isScanCapturing(),
+                projectionMatrix = projectionMatrix,
+                viewMatrix = viewMatrix,
+            )
+            return
+        }
+        val worldFromObjectPose = scanVolumePlacement.trackedWorldFromObjectPose() ?: return
         worldFromObjectPose.toMatrix(worldFromModelMatrix, 0)
-        modelPointRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix)
+        scannedModelRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix)
     }
 
     private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {

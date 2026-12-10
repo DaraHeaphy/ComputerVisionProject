@@ -75,7 +75,12 @@ class SfmReconstructor(
             val sparseModel = timedStage(STAGE_ASSEMBLE) { assembleSparseModel(sparse) }
             val dense = densifyIfDepthAvailable(sparse)
             val points = if (dense != null) sparseModel + dense.points else sparseModel
-            val model = ScannedModel(points.positions, points.colors)
+            val depthTriangleIndices = dense?.triangleIndices
+            // The final vertex array stores the original SfM points before the depth vertices.
+            val modelTriangleIndices = depthTriangleIndices?.let { indices ->
+                IntArray(indices.size) { index -> sparseModel.size + indices[index] }
+            }
+            val model = ScannedModel(points.positions, points.colors, indices = modelTriangleIndices)
             timedStage(STAGE_VALIDATE) { ModelValidator.requireValidModel(model) }
             return DetailedReconstruction(
                 ReconstructionResult(model, report(sparse, sparseModel)),
