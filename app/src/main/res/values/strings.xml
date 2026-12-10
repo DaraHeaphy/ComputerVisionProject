@@ -43,8 +43,9 @@
     <string name="tracking_paused">Move the phone slowly to establish tracking.</string>
     <string name="tracking_stopped">Tracking stopped.</string>
     <string name="status_with_opencv_failure">%1$s\nOpenCV could not load.</string>
-    <string name="place_scan_volume">Tap the surface at the base of the object to place the scan box.</string>
-    <string name="scan_volume_surface_not_found">Move the phone slowly to detect the surface, then tap it again.</string>
+    <string name="place_scan_volume">Surface detected. Tap at the base of the object to place the box.</string>
+    <string name="scanning_for_surface">Looking for a floor or tabletop. Aim down and move the phone slowly.</string>
+    <string name="scan_volume_surface_not_found">No surface at that spot. Move the phone slowly and try tapping again.</string>
     <string name="scan_volume_placed">Hold and drag to move the box. Twist with two fingers to rotate it. Tap to place it again.</string>
     <string name="scan_volume_dragging">Drag the box, then lift to place it.</string>
     <string name="scan_volume_width">Width</string>
@@ -66,7 +67,7 @@
     <string name="show_point_cloud">Show points</string>
     <string name="show_surface_mesh">Show surface</string>
     <string name="model_report">%1$d points · %2$s poses · %3$d/%4$d frames\nMean error: %5$.2f px · %6$d ms</string>
-    <string name="place_reconstructed_model">Tap a horizontal surface to place the model.</string>
+    <string name="place_reconstructed_model">Surface detected. Tap where you want to place the model.</string>
     <string name="save_model">Save model</string>
     <string name="saving_model">Saving model…</string>
     <string name="model_saved">Model saved on this device.</string>

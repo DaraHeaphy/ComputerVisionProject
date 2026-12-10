@@ -51,10 +51,13 @@ class ScanActivity : Activity() {
 
     private val keyframeScanCapture = KeyframeScanCapture()
     private val scanVolumePlacement = ScanVolumePlacement()
+    private val horizontalSurfaceTracker = HorizontalSurfaceTracker()
     private val didOpenCvNativeLibraryLoad by lazy { OpenCVLoader.initLocal() }
     private var isScanActivityResumed = false
     private var isCameraPreviewResumed = false
     private var isCameraTrackingReady = false
+    private var hasDetectedHorizontalSurface = false
+    private var lastSurfaceAvailabilityReportedByGlThread: Boolean? = null
     private var hasRequestedCameraPermission = false
     private var lastCameraTrackingStateReportedByGlThread: TrackingState? = null
     private var lastAnchorTrackingStateReportedByGlThread: TrackingState? = null
@@ -210,6 +213,7 @@ class ScanActivity : Activity() {
         showCameraStatusWithOpenCvWarningIfNeeded(R.string.starting_camera)
         cameraPreviewSurface.queueEvent {
             lastCameraTrackingStateReportedByGlThread = null
+            lastSurfaceAvailabilityReportedByGlThread = null
             lastAnchorTrackingStateReportedByGlThread = null
             scanVolumePlacement.clearPendingInteractions()
             arCoreCameraRenderer.resetForResume()
@@ -222,6 +226,7 @@ class ScanActivity : Activity() {
     private fun pauseCameraPreviewAndArCoreSession() {
         isCameraPreviewResumed = false
         isCameraTrackingReady = false
+        hasDetectedHorizontalSurface = false
         scanVolumeAnchorTrackingState = null
         isAwaitingScanVolumePlacement = false
         isDraggingScanVolume = false
@@ -305,6 +310,7 @@ class ScanActivity : Activity() {
     private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
         val cameraTrackingState = arCoreFrame.camera.trackingState
         postCameraTrackingStatusIfChanged(cameraTrackingState)
+        postSurfaceAvailabilityIfChanged(arCoreFrame, cameraTrackingState)
         placeScanVolumeAtPendingTap(arCoreFrame, cameraTrackingState)
         val canMoveScanVolume = cameraTrackingState == TrackingState.TRACKING && !keyframeScanCapture.isCapturing
         if (scanVolumePlacement.updateDragOnTrackedPlane(arCoreFrame, canMoveScanVolume)) {
@@ -362,6 +368,17 @@ class ScanActivity : Activity() {
             if (!isCameraPreviewResumed) return@runOnUiThread
             isCameraTrackingReady = cameraTrackingState == TrackingState.TRACKING
             showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId)
+            updateScanCaptureControls()
+        }
+    }
+
+    private fun postSurfaceAvailabilityIfChanged(frame: Frame, cameraTrackingState: TrackingState) {
+        val hasTrackedSurface = horizontalSurfaceTracker.hasTrackedSurface(frame, cameraTrackingState)
+        if (hasTrackedSurface == lastSurfaceAvailabilityReportedByGlThread) return
+        lastSurfaceAvailabilityReportedByGlThread = hasTrackedSurface
+        runOnUiThread {
+            if (!isCameraPreviewResumed) return@runOnUiThread
+            hasDetectedHorizontalSurface = hasTrackedSurface
             updateScanCaptureControls()
         }
     }
@@ -498,10 +515,12 @@ class ScanActivity : Activity() {
             !isCameraPreviewResumed || !isCameraTrackingReady -> null
             scanVolumeAnchorTrackingState == TrackingState.PAUSED -> R.string.scan_volume_tracking_paused
             scanModelControls.isBusy -> null
-            scanModelControls.isShowingModel -> if (scanModelControls.isPlacingModel) R.string.place_reconstructed_model else null
             isScanCapturing -> null
-            isDraggingScanVolume -> R.string.scan_volume_dragging
+            scanModelControls.isShowingModel && !scanModelControls.isPlacingModel -> null
+            !hasDetectedHorizontalSurface -> R.string.scanning_for_surface
             didLastScanVolumeTapMissSurface -> R.string.scan_volume_surface_not_found
+            scanModelControls.isPlacingModel -> R.string.place_reconstructed_model
+            isDraggingScanVolume -> R.string.scan_volume_dragging
             scanVolumeAnchorTrackingState == TrackingState.TRACKING -> R.string.scan_volume_placed
             else -> R.string.place_scan_volume
         }
