@@ -1,7 +1,8 @@
 package com.scantoar.sfm.frontend
 
 data class FrontEndParameters(
-    val maximumOrbKeypointsPerImage: Int = 2000,
+    val featureDetector: FeatureDetectorType = FeatureDetectorType.ORB,
+    val maximumKeypointsPerImage: Int = 2000,
     val loweRatioTestThreshold: Float = 0.75f,
     val laterKeyframesToMatchEachKeyframeWith: Int = 3,
     val ransacMaximumEpipolarErrorPixels: Double = 1.0,
@@ -10,7 +11,7 @@ data class FrontEndParameters(
     val minimumVerifiedMatchesToAcceptPair: Int = 30,
 ) {
     init {
-        require(maximumOrbKeypointsPerImage > 0) { "maximumOrbKeypointsPerImage must be positive" }
+        require(maximumKeypointsPerImage > 0) { "maximumKeypointsPerImage must be positive" }
         require(loweRatioTestThreshold > 0f && loweRatioTestThreshold <= 1f) {
             "loweRatioTestThreshold must be in (0, 1]"
         }

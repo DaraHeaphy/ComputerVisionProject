@@ -2,6 +2,7 @@ package com.scantoar.sfm.frontend
 
 import com.scantoar.shared.Keyframe
 import com.scantoar.shared.VerifiedPair
+import org.opencv.core.CvType
 import java.io.File
 import kotlin.math.hypot
 import kotlin.test.AfterTest
@@ -37,11 +38,63 @@ class OpenCvFrontEndTest {
         scene.renderKeyframe(homographyOfShot(shotIndex), firstKeyframeId + shotIndex)
     }
 
-    @Test
-    fun everyReturnedCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe() {
-        val verifiedPairs = OpenCvFrontEnd().match(renderShots(shotCount = 4))
+    private val orbParameters = FrontEndParameters(featureDetector = FeatureDetectorType.ORB)
+    private val siftParameters = FrontEndParameters(featureDetector = FeatureDetectorType.SIFT)
 
-        val allowedPositionErrorPixels = 3.0 // ORB keypoints on coarse pyramid levels are only this precise
+    @Test
+    fun orbIsTheDefaultFeatureDetector() {
+        assertEquals(FeatureDetectorType.ORB, FrontEndParameters().featureDetector)
+    }
+
+    @Test
+    fun everyReturnedOrbCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe() =
+        assertEveryReturnedCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe(orbParameters)
+
+    @Test
+    fun everyReturnedSiftCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe() =
+        assertEveryReturnedCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe(siftParameters)
+
+    @Test
+    fun orbProducesBinaryDescriptorsAndSiftProducesFloatDescriptors() {
+        val keyframe = renderShots(shotCount = 1).single()
+        val expectedDescriptorTypeByDetector = mapOf(
+            FeatureDetectorType.ORB to CvType.CV_8U, // compared by Hamming distance
+            FeatureDetectorType.SIFT to CvType.CV_32F, // compared by Euclidean distance
+        )
+        for ((detectorType, expectedDescriptorType) in expectedDescriptorTypeByDetector) {
+            val detectedKeypoints =
+                KeypointDetector(FrontEndParameters(featureDetector = detectorType)).detectKeypointsAndDescriptors(
+                    keyframe
+                )
+            try {
+                assertEquals(expectedDescriptorType, detectedKeypoints.descriptors.depth(), "$detectorType descriptors")
+                assertEquals(detectedKeypoints.keypointCount, detectedKeypoints.descriptors.rows())
+            } finally {
+                detectedKeypoints.releaseNativeDescriptorMemory()
+            }
+        }
+    }
+
+    @Test
+    fun overlappingNeighboursAreAcceptedWithSift() {
+        val statisticsPerKeyframePair =
+            OpenCvFrontEnd(siftParameters).matchKeyframesWithStatistics(renderShots(shotCount = 3)).statisticsPerKeyframePair
+
+        val consecutivePairStatistics =
+            statisticsPerKeyframePair.filter { statistics -> statistics.keyframeIdB == statistics.keyframeIdA + 1 }
+        for (statistics in consecutivePairStatistics) {
+            assertTrue(statistics.pairAccepted, "$statistics should be accepted")
+        }
+    }
+
+    @Test
+    fun keyframesOfUnrelatedScenesProduceNoVerifiedPairWithSift() =
+        assertKeyframesOfUnrelatedScenesProduceNoVerifiedPair(siftParameters)
+
+    private fun assertEveryReturnedCorrespondenceLandsOnTheTruePixelInTheOtherKeyframe(parameters: FrontEndParameters) {
+        val verifiedPairs = OpenCvFrontEnd(parameters).match(renderShots(shotCount = 4))
+
+        val allowedPositionErrorPixels = 3.0 // keypoints on coarse pyramid levels are only this precise
         var correspondencesWithinAllowedError = 0
         var totalCorrespondences = 0
         for (verifiedPair in verifiedPairs) {
@@ -64,7 +117,7 @@ class OpenCvFrontEndTest {
             }
         }
         println(
-            "correspondences within $allowedPositionErrorPixels px: " + "$correspondencesWithinAllowedError / $totalCorrespondences",
+            "${parameters.featureDetector} correspondences within $allowedPositionErrorPixels px: " + "$correspondencesWithinAllowedError / $totalCorrespondences",
         )
         assertTrue(totalCorrespondences > 0)
         assertTrue(correspondencesWithinAllowedError >= 0.97 * totalCorrespondences)
@@ -145,7 +198,7 @@ class OpenCvFrontEndTest {
 
     @Test
     fun parametersThatCannotWorkAreRefused() {
-        assertFailsWith<IllegalArgumentException> { FrontEndParameters(maximumOrbKeypointsPerImage = 0) }
+        assertFailsWith<IllegalArgumentException> { FrontEndParameters(maximumKeypointsPerImage = 0) }
         assertFailsWith<IllegalArgumentException> { FrontEndParameters(loweRatioTestThreshold = 1.5f) }
         assertFailsWith<IllegalArgumentException> { FrontEndParameters(laterKeyframesToMatchEachKeyframeWith = 0) }
         assertFailsWith<IllegalArgumentException> { FrontEndParameters(ransacConfidence = 1.0) }
@@ -153,14 +206,17 @@ class OpenCvFrontEndTest {
     }
 
     @Test
-    fun keyframesOfUnrelatedScenesProduceNoVerifiedPair() {
+    fun keyframesOfUnrelatedScenesProduceNoVerifiedPair() =
+        assertKeyframesOfUnrelatedScenesProduceNoVerifiedPair(orbParameters)
+
+    private fun assertKeyframesOfUnrelatedScenesProduceNoVerifiedPair(parameters: FrontEndParameters) {
         val keyframeOfPoster = renderShots(shotCount = 1).single()
         val unrelatedTexture = SyntheticTestImages.createRandomShapesTextureInBgrOrder(960, 720, randomSeed = 7)
         val keyframeOfUnrelatedScene = SyntheticTestImages.convertBgrImageToKeyframe(unrelatedTexture, keyframeId = 99)
         unrelatedTexture.release()
 
         val frontEndResult =
-            OpenCvFrontEnd().matchKeyframesWithStatistics(listOf(keyframeOfPoster, keyframeOfUnrelatedScene))
+            OpenCvFrontEnd(parameters).matchKeyframesWithStatistics(listOf(keyframeOfPoster, keyframeOfUnrelatedScene))
 
         assertTrue(frontEndResult.verifiedPairs.isEmpty())
         assertFalse(frontEndResult.statisticsPerKeyframePair.single().pairAccepted)

@@ -131,7 +131,7 @@ internal class ScanModelControls(
             return
         }
         runModelTask(R.string.reconstructing_model, R.string.reconstruction_failed, {
-            val frontEnd = OpenCvFrontEnd(FrontEndParameters(maximumOrbKeypointsPerImage = 10_000))
+            val frontEnd = OpenCvFrontEnd(FrontEndParameters(maximumKeypointsPerImage = 10_000))
             val reconstructor = SfmReconstructor(frontEnd = { keyframes ->
                 frontEnd.matchKeyframesWithStatistics(keyframes) { fraction ->
                     postReconstructionProgress(SfmReconstructor.STAGE_MATCH, fraction)
