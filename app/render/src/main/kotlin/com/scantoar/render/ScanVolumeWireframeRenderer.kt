@@ -30,22 +30,11 @@ class ScanVolumeWireframeRenderer {
         modelViewProjectionUniform = Gl.glGetUniformLocation(shaderProgram, "modelViewProjection")
         lineColourUniform = Gl.glGetUniformLocation(shaderProgram, "lineColour")
 
-        val bufferIds = IntArray(1)
-        Gl.glGenBuffers(1, bufferIds, 0)
-        unitBoxEdgeBufferId = bufferIds[0]
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, unitBoxEdgeBufferId)
-        Gl.glBufferData(
-            Gl.GL_ARRAY_BUFFER,
-            unitBoxEdgeEndpoints.size * Float.SIZE_BYTES,
-            copyIntoNativeOrderFloatBuffer(unitBoxEdgeEndpoints),
-            Gl.GL_STATIC_DRAW,
-        )
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, 0)
+        unitBoxEdgeBufferId = generateGlBufferIds(1)[0]
+        uploadFloatsToGlArrayBuffer(unitBoxEdgeBufferId, copyIntoNativeOrderFloatBuffer(unitBoxEdgeEndpoints))
     }
 
-    /**
-     * Matrices are 4x4 column-major, as ARCore's camera gives them.
-     */
+    /** Matrices are 4x4 column-major, as ARCore's camera gives them. */
     fun drawScanVolume(
         worldFromBox: Pose,
         scanVolumeSizeMetres: FloatArray,
@@ -60,16 +49,16 @@ class ScanVolumeWireframeRenderer {
             worldFromStretchedBoxMatrix, 0, worldFromUnitBoxMatrix, 0,
             scanVolumeSizeMetres[0], scanVolumeSizeMetres[1], scanVolumeSizeMetres[2],
         )
-        Matrix.multiplyMM(viewFromStretchedBoxMatrix, 0, viewMatrix, 0, worldFromStretchedBoxMatrix, 0)
-        Matrix.multiplyMM(modelViewProjectionMatrix, 0, projectionMatrix, 0, viewFromStretchedBoxMatrix, 0)
+        writeModelViewProjectionMatrix(
+            modelViewProjectionMatrix, projectionMatrix, viewMatrix, worldFromStretchedBoxMatrix,
+            viewFromStretchedBoxMatrix,
+        )
         val lineColour = if (isLockedForScanning) LOCKED_COLOUR_GREEN else ADJUSTABLE_COLOUR_CYAN
 
         Gl.glUseProgram(shaderProgram)
         Gl.glUniformMatrix4fv(modelViewProjectionUniform, 1, false, modelViewProjectionMatrix, 0)
         Gl.glUniform4fv(lineColourUniform, 1, lineColour, 0)
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, unitBoxEdgeBufferId)
-        Gl.glVertexAttribPointer(vertexPositionAttribute, 3, Gl.GL_FLOAT, false, 0, 0)
-        Gl.glEnableVertexAttribArray(vertexPositionAttribute)
+        bindGlArrayBufferToVertexAttribute(unitBoxEdgeBufferId, vertexPositionAttribute, floatsPerVertex = 3)
 
         // Lines are hidden behind the model but never write depth, so they cannot hide it.
         drawWithDepthTestThenRestorePreviousDepthState(writeDepth = false) {

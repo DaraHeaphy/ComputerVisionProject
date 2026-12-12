@@ -30,26 +30,14 @@ object MatchImageWriter {
         keypointMatches: List<KeypointMatch>,
         outputImagePath: String,
         drawEveryNthMatch: Int = DEFAULT_DRAW_EVERY_NTH_MATCH,
-    ): Boolean {
-        val matchedPixelCoordinatesInA = FloatArray(keypointMatches.size * 2)
-        val matchedPixelCoordinatesInB = FloatArray(keypointMatches.size * 2)
-        for ((matchIndex, match) in keypointMatches.withIndex()) {
-            val keypointIndexInA = match.keypointIndexInImageA
-            val keypointIndexInB = match.keypointIndexInImageB
-            matchedPixelCoordinatesInA[2 * matchIndex] = keypointsInImageA.pixelColumnOfKeypoint(keypointIndexInA)
-            matchedPixelCoordinatesInA[2 * matchIndex + 1] = keypointsInImageA.pixelRowOfKeypoint(keypointIndexInA)
-            matchedPixelCoordinatesInB[2 * matchIndex] = keypointsInImageB.pixelColumnOfKeypoint(keypointIndexInB)
-            matchedPixelCoordinatesInB[2 * matchIndex + 1] = keypointsInImageB.pixelRowOfKeypoint(keypointIndexInB)
-        }
-        return saveMatchedPixelsSideBySide(
-            keyframeA,
-            matchedPixelCoordinatesInA,
-            keyframeB,
-            matchedPixelCoordinatesInB,
-            outputImagePath,
-            drawEveryNthMatch,
-        )
-    }
+    ): Boolean = saveMatchedPixelsSideBySide(
+        keyframeA,
+        keypointsInImageA.collectPixelCoordinatesOfKeypoints(keypointMatches.map(KeypointMatch::keypointIndexInImageA)),
+        keyframeB,
+        keypointsInImageB.collectPixelCoordinatesOfKeypoints(keypointMatches.map(KeypointMatch::keypointIndexInImageB)),
+        outputImagePath,
+        drawEveryNthMatch,
+    )
 
     /** Pixel arrays use the flat column, row, column, row ... layout of `VerifiedPair`. */
     fun saveMatchedPixelsSideBySide(
@@ -81,17 +69,13 @@ object MatchImageWriter {
         }
         require(drawEveryNthMatch >= 1) { "drawEveryNthMatch must be at least 1" }
 
-        val sideBySideImage = placeKeyframesSideBySide(keyframeA, keyframeB)
-        try {
+        return releaseMatIfThrows(placeKeyframesSideBySide(keyframeA, keyframeB)) { sideBySideImage ->
             drawMatchLinesAndCaption(
                 sideBySideImage, keyframeA, matchedPixelCoordinatesInA, keyframeB, matchedPixelCoordinatesInB,
                 drawEveryNthMatch,
             )
-        } catch (drawingFailure: RuntimeException) {
-            sideBySideImage.release()
-            throw drawingFailure
+            sideBySideImage
         }
-        return sideBySideImage
     }
 
     private fun drawMatchLinesAndCaption(
