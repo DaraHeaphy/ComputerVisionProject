@@ -69,7 +69,7 @@ class ModelTwistAndPinchGestures(context: Context) {
         Matrix.scaleM(destinationAnchorFromModelMatrix, 0, uniformScaleFactor, uniformScaleFactor, uniformScaleFactor)
     }
 
-    /** worldFromModel = worldFromAnchor x anchorFromModel; the result is what ModelPointRenderer.drawModel takes. */
+    /** worldFromModel = worldFromAnchor x anchorFromModel; the result is what ScannedModelRenderer.drawModel takes. */
     fun writeWorldFromModelMatrix(worldFromAnchorMatrix: FloatArray, destinationWorldFromModelMatrix: FloatArray) {
         writeAnchorFromModelMatrix(anchorFromModelMatrixScratch)
         Matrix.multiplyMM(destinationWorldFromModelMatrix, 0, worldFromAnchorMatrix, 0, anchorFromModelMatrixScratch, 0)

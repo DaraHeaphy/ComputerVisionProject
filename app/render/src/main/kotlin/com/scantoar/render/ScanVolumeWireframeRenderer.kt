@@ -2,14 +2,13 @@ package com.scantoar.render
 
 import android.opengl.GLES20 as Gl
 import android.opengl.Matrix
-import com.google.ar.core.Anchor
-import com.google.ar.core.TrackingState
+import com.google.ar.core.Pose
 
 /**
  * Draws the scan volume as the 12 edges of a box: cyan while it can still be adjusted, green once
  * locked for scanning. A unit box is uploaded once and stretched to the chosen size every frame.
- * Every function must be called on the GL thread, after [createGlResources], and after
- * [ModelPointRenderer.drawModel] in the same frame so the model's depth is already there.
+ * Call on the GL thread after [createGlResources]. To draw over a model, draw the model first
+ * so its depth can hide the box's far edges.
  */
 class ScanVolumeWireframeRenderer {
     private var shaderProgram = 0
@@ -19,7 +18,7 @@ class ScanVolumeWireframeRenderer {
     private var unitBoxEdgeBufferId = 0
     private val unitBoxEdgeEndpoints = createUnitBoxEdgeEndpoints()
 
-    private val worldFromAnchorMatrix = FloatArray(16)
+    private val worldFromUnitBoxMatrix = FloatArray(16)
     private val worldFromStretchedBoxMatrix = FloatArray(16)
     private val viewFromStretchedBoxMatrix = FloatArray(16)
     private val modelViewProjectionMatrix = FloatArray(16)
@@ -45,22 +44,20 @@ class ScanVolumeWireframeRenderer {
     }
 
     /**
-     * Takes the values ScanVolumeController exposes (scanVolumeAnchor, scanVolumeSizeMetres, isLockedForScanning).
-     * Matrices are 4x4 column-major, as ARCore's camera gives them. Draws nothing while the box is not tracked.
+     * Matrices are 4x4 column-major, as ARCore's camera gives them.
      */
     fun drawScanVolume(
-        scanVolumeAnchor: Anchor?,
+        worldFromBox: Pose,
         scanVolumeSizeMetres: FloatArray,
         isLockedForScanning: Boolean,
         projectionMatrix: FloatArray,
         viewMatrix: FloatArray,
     ) {
-        if (scanVolumeAnchor == null || scanVolumeAnchor.trackingState != TrackingState.TRACKING) return
         require(scanVolumeSizeMetres.size == 3) { "scanVolumeSizeMetres must hold width, height and depth" }
 
-        scanVolumeAnchor.pose.toMatrix(worldFromAnchorMatrix, 0)
+        worldFromBox.toMatrix(worldFromUnitBoxMatrix, 0)
         Matrix.scaleM(
-            worldFromStretchedBoxMatrix, 0, worldFromAnchorMatrix, 0,
+            worldFromStretchedBoxMatrix, 0, worldFromUnitBoxMatrix, 0,
             scanVolumeSizeMetres[0], scanVolumeSizeMetres[1], scanVolumeSizeMetres[2],
         )
         Matrix.multiplyMM(viewFromStretchedBoxMatrix, 0, viewMatrix, 0, worldFromStretchedBoxMatrix, 0)
@@ -76,7 +73,9 @@ class ScanVolumeWireframeRenderer {
 
         // Lines are hidden behind the model but never write depth, so they cannot hide it.
         drawWithDepthTestThenRestorePreviousDepthState(writeDepth = false) {
+            Gl.glLineWidth(3f)
             Gl.glDrawArrays(Gl.GL_LINES, 0, unitBoxEdgeEndpoints.size / 3)
+            Gl.glLineWidth(1f)
         }
 
         Gl.glDisableVertexAttribArray(vertexPositionAttribute)

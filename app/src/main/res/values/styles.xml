@@ -1,0 +1,9 @@
+<resources>
+    <style name="ScanToArTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#9FEBC9</item>
+        <item name="android:windowBackground">#0F1718</item>
+        <item name="android:statusBarColor">#0F1718</item>
+        <item name="android:navigationBarColor">#0F1718</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
