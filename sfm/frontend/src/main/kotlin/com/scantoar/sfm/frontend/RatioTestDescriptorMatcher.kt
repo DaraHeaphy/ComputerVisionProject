@@ -1,17 +1,19 @@
 package com.scantoar.sfm.frontend
 
-import org.opencv.core.Core
 import org.opencv.core.MatOfDMatch
 import org.opencv.features2d.BFMatcher
 
 internal data class KeypointMatch(
     val keypointIndexInImageA: Int,
     val keypointIndexInImageB: Int,
-    val descriptorHammingDistance: Float,
+    /** Hamming distance for ORB descriptors, Euclidean distance for SIFT descriptors. */
+    val descriptorDistance: Float,
 )
 
 internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = FrontEndParameters()) {
-    private val bruteForceHammingMatcher: BFMatcher = BFMatcher.create(Core.NORM_HAMMING, false)
+    /** Compares descriptors with the distance that suits the configured detector (Hamming for ORB, L2 for SIFT). */
+    private val bruteForceMatcher: BFMatcher =
+        BFMatcher.create(parameters.featureDetector.descriptorDistanceNorm, false)
 
     fun findOneToOneRatioTestMatches(
         keypointsInImageA: DetectedKeypoints,
@@ -20,6 +22,9 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         val bothImagesHaveEnoughKeypointsForRatioTest =
             keypointsInImageA.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT && keypointsInImageB.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT
         if (!bothImagesHaveEnoughKeypointsForRatioTest) return emptyList()
+        require(
+            keypointsInImageA.detectorType == parameters.featureDetector && keypointsInImageB.detectorType == parameters.featureDetector,
+        ) { "Both images must use the ${parameters.featureDetector} detector this matcher was configured for" }
         val matchesPassingRatioTest = keepMatchesPassingLoweRatioTest(keypointsInImageA, keypointsInImageB)
         return keepOnlyClosestMatchPerKeypointInImageB(matchesPassingRatioTest)
     }
@@ -33,9 +38,9 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         keypointsInImageB: DetectedKeypoints,
     ): List<KeypointMatch> {
         val twoNearestCandidatesPerKeypointInA = ArrayList<MatOfDMatch>()
-        bruteForceHammingMatcher.knnMatch(
-            keypointsInImageA.orbDescriptors,
-            keypointsInImageB.orbDescriptors,
+        bruteForceMatcher.knnMatch(
+            keypointsInImageA.descriptors,
+            keypointsInImageB.descriptors,
             twoNearestCandidatesPerKeypointInA,
             NEAREST_CANDIDATES_PER_KEYPOINT,
         )
@@ -55,7 +60,7 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
                 matchesPassingRatioTest += KeypointMatch(
                     keypointIndexInImageA = nearestCandidate.queryIdx, // query = first argument of knnMatch
                     keypointIndexInImageB = nearestCandidate.trainIdx,
-                    descriptorHammingDistance = nearestCandidate.distance,
+                    descriptorDistance = nearestCandidate.distance,
                 )
             }
         }
@@ -66,7 +71,7 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         val closestMatchByKeypointIndexInImageB = HashMap<Int, KeypointMatch>()
         for (match in matches) {
             val currentClosestMatch = closestMatchByKeypointIndexInImageB[match.keypointIndexInImageB]
-            if (currentClosestMatch == null || match.descriptorHammingDistance < currentClosestMatch.descriptorHammingDistance) {
+            if (currentClosestMatch == null || match.descriptorDistance < currentClosestMatch.descriptorDistance) {
                 closestMatchByKeypointIndexInImageB[match.keypointIndexInImageB] = match
             }
         }

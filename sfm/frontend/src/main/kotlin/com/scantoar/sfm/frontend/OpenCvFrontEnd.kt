@@ -30,7 +30,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         val keyframeIds = keyframesInCaptureOrder.map { keyframe -> keyframe.id }
         require(keyframeIds.toSet().size == keyframeIds.size) { "Keyframe ids must be unique" }
 
-        val keypointDetector = OrbKeypointDetector(parameters)
+        val keypointDetector = KeypointDetector(parameters)
         val keyframePairVerifier = KeyframePairVerifier(
             RatioTestDescriptorMatcher(parameters),
             EssentialMatrixVerifier(parameters),
