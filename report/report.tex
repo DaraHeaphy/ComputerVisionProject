@@ -11,15 +11,13 @@
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric}
 \usepackage[backend=biber,style=numeric,sorting=none,isbn=false]{biblatex}
 \addbibresource{assets/latex/report.bib}
+\usepackage[hidelinks]{hyperref}
 
 \graphicspath{{assets/latex/}}
 
-% everything still missing shows up in red; search for \todo before submitting
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
-
 \begin{document}
 
-\title{CS6524 Computer Vision Final Project\\ Scan-to-AR: Structure from Motion on a Phone}
+\title{CS6524 Computer Vision Final Project\\ Obi-Juan Scanobi: Structure from Motion}
 
 \author{\IEEEauthorblockN{Dara Heaphy}
 \IEEEauthorblockA{\textit{Student ID 23369914} \\
@@ -37,15 +35,15 @@ University of Limerick}
 \maketitle
 
 \begin{abstract}
-We built an offline Android app that scans an object with the phone camera,
-reconstructs it in 3D and places the model back in the room at real size. The
-camera poses and sparse points come from our own incremental Structure from
-Motion (SfM) pipeline, and ARCore's camera path gives the missing metric scale.
-On synthetic scans with 0.5\,px noise the median point error is 2.0\,mm on a
-20\,cm box. On a phone, a 128-keyframe scan of a chest gave a recognisable
-model of 13\,909 points, but the app rejected our poses for that scan and used
-ARCore's instead. We show one way this happens: when keyframes are close
-together, no matched pair has enough parallax to start from.
+We built an offline Android app that reconstructs objects from phone images
+and places the resulting models in augmented reality at metric scale. Our
+incremental Structure from Motion (SfM) pipeline estimates camera poses and
+sparse points. We align the estimated path to ARCore and use ARCore poses if
+the estimate fails our checks. With 0.5\,px synthetic image noise, median
+point error was 2.0\,mm on a 20\,cm box. On a phone, one 128-keyframe scan
+kept the SfM poses and a separate chest scan used ARCore poses and produced
+13\,909 points. We show how closely spaced keyframes can prevent SfM from
+initialising when matching is limited to nearby views.
 Code: \url{https://github.com/DaraHeaphy/ComputerVisionProject}
 \end{abstract}
 
@@ -151,8 +149,7 @@ Android, so we could test them on a laptop while only one of us had an ARCore
 phone. Everything under \texttt{app/} is the Android app around them: screens,
 drawing and storage. \texttt{capture} is in between, since it holds our keyframe
 rule but also reads images and depth from ARCore. The headings below name the
-folder each part is in, and the repository's README links every pipeline step to
-its file.
+folder each part is in, and the \href{https://github.com/DaraHeaphy/ComputerVisionProject/blob/report/README.md}{report branch README} links each pipeline step to its source file.
 
 \subsection{Capture (\texttt{capture})}
 The user taps the base of the object to place a scan box, which later decides
@@ -194,8 +191,9 @@ Table~\ref{tab:refine} shows what it buys.
 \subsection{Metric alignment and fallback (\texttt{sfm/backend})}
 Umeyama's fit moves our poses and points into ARCore's world. The remaining RMSE
 tells us how well the two paths agree. If initialisation fails, fewer than 60\%
-of keyframes register, or the RMSE is over 3\,cm, we discard our poses and
-triangulate the same tracks with ARCore's (Fig.~\ref{fig:decision}). The matches
+of keyframes register, or the RMSE is over 3\,cm, we discard our poses. An unavailable alignment or an empty metric point
+set also triggers fallback. We then triangulate the same tracks with ARCore's
+poses (Fig.~\ref{fig:decision}). The matches
 and points are then still ours but the poses are not, so every result records
 its pose source and the app shows it.
 
@@ -228,8 +226,11 @@ fallback, fusion, storage and gestures. All pass. They include edge cases such a
 points behind the camera, collinear camera paths, damaged files and cancelling a
 scan halfway.
 
-\textbf{On the phone.} We used a POCO F8 Ultra. \todo{Daniel: list the objects
-scanned, lighting, number of scans, Android and ARCore versions.}
+\textbf{On the phone.} We inspected two saved 128-keyframe runs from a POCO F8
+Ultra, selected to illustrate the two pose sources. We read the stored point
+counts, pose source, processing time and reprojection error. One run captured
+a textured chest on white paper. The saved files cannot establish a success
+rate or physical dimension error for real scans.
 
 % =====================================================================
 \section{Results}
@@ -304,12 +305,14 @@ SIFT & 1525 & 11\,220 & 0.10 & 984 \\
 \end{tabular}
 \end{table}
 
-We expected SIFT to be the slow option. It is slower at equal budgets, but at the
-10\,000 features we use, ORB took longer than SIFT on the laptop, and SIFT's
-matches were over six times more precise (Table~\ref{tab:feat}). Extra ORB
-features give a denser cloud, not a more precise one. Table~\ref{tab:acc}
-suggests that precision would pay off. The poster is clean and flat, so this
-needs repeating on real scans before we switch.
+On these six poster views, median correspondence error was 0.10\,px with
+SIFT and 0.66--0.68\,px with ORB (Table~\ref{tab:feat}). The 10\,000-feature
+ORB run retained more matches than the 2\,000-feature run. An independent
+rerun reproduced the errors to two decimal places. Its ORB counts were
+11\,046 and 45\,006, while SIFT retained 11\,220 matches. The table gives
+the counts and times from the original run on the laptop. The experiment
+compares feature matching on a single flat poster. Phone processing time
+and 3D reconstruction quality require separate measurements.
 
 \subsection{On the phone}
 \begin{figure}[t]
@@ -325,16 +328,35 @@ real one. Of the 13\,909 points, 6544 come from our tracks and 7365 from depth.
 The mean reprojection error is 0.50\,px. White points around the base are the
 paper under the chest, which was inside the scan box.
 
-It took 73\,s, well over our 30\,s target, though that target assumed about 30
-keyframes. More importantly, the report says \textit{ARCORE poses}: the app
-rejected our own poses. So this scan shows that the matching, triangulation,
-fusion and placement work on a phone, but not the pose estimation.
+The chest used ARCore poses. Its 128/128 count describes the poses used
+for triangulation. A separate phone scan kept SfM poses for all 128 frames
+and produced 6248 sparse points. Its 2.65\,cm alignment RMSE measures agreement
+between the camera paths.
 
-\todo{Daniel: table of real scans with pose source, registered keyframes, RMSE,
-time, and measured against ruler size. Include at least one scan that keeps SFM
-poses if we get one, plus the edge cases: low texture, glossy, rotation only,
-fewer than five keyframes, poor light. Also FPS while placing and anchor drift
-over 30 s.}
+\begin{table}[t]
+\caption{Two saved phone runs, each with 128 keyframes.}
+\label{tab:phone}
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Measure & Chest & Second run \\
+\midrule
+Pose source & ARCore & SfM \\
+Sparse points & 6544 & 6248 \\
+Depth points & 7365 & 0 \\
+Mean reprojection error (px) & 0.498 & 0.363 \\
+Reconstruction time (s) & 73.384 & 70.759 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{User-facing performance.} The app reports progress during
+reconstruction and shows the pose source in the result. Table~\ref{tab:phone}
+times the reconstruction pipeline on the worker, from matching through model
+validation. Both runs used 128 keyframes, the capture limit. We did not
+measure capture time or the delay from the start of reconstruction to the
+first usable preview. The original 30\,s target assumed about 30 keyframes,
+a smaller workload than either phone run.
 
 % =====================================================================
 \section{Discussion and Failure Analysis}
@@ -364,14 +386,14 @@ on the same arc, neighbours are closer together, and since we only match the nex
 three, no pair reaches the 20\,px needed to start. SfM then never begins, however
 good the images are. Matching the next eight brings it back. Simulated at the
 phone's resolution with 5\,cm steps at 0.55\,m, the best pair moves 25.6\,px, so
-it passes, but not by much. Standing further back or turning the phone on the
-spot would push it below.
+it passes, but with little margin. Standing further back can reduce image
+displacement for the same translation. Turning on the spot can move features
+in the image considerably while providing no translational baseline.
 
 We can't say yet that this is what happened to the chest. The other candidate is
 drift: we never match the end of a walk back to its start, so over 128 keyframes
-our path could bend by more than the 3\,cm we allow. The pipeline records the
-reason but the app doesn't show it. \todo{Rerun the saved chest fixture and give
-the actual fallback reason here.}
+our path could bend by more than the 3\,cm we allow. The saved chest result
+records the fallback pose source. The reason for this fallback is unconfirmed.
 
 \textbf{The fallback can pick the worse option.} RMSE measures disagreement, not
 who is wrong. With 2\,cm of noise on ARCore's positions, the 3\,cm limit rejected
@@ -402,13 +424,11 @@ the views have too little parallax.
 
 % =====================================================================
 \section{Conclusion}
-The app does the full loop offline: scan, reconstruct, save, and place at real
-size. Our SfM pipeline is accurate to a few millimetres on synthetic scans, and
-ARCore's path gives it the scale it can't find alone. On the one phone scan we
-report here, the fallback saved the result but also hid that our poses had been
-rejected until we read the report line. The main lesson is that capture settings and
-pose estimation can't be tuned separately: in simulation, simply taking more
-keyframes on the same path stopped SfM from starting.
+The app scans, reconstructs, saves and places objects in AR offline. One
+phone scan kept the image-derived poses, while the chest used ARCore fallback.
+We measured point accuracy against synthetic ground truth. Real-world
+dimensional accuracy remains unmeasured. Matching only nearby frames made
+initialisation sensitive to capture spacing in the synthetic tests.
 
 \printbibliography
 

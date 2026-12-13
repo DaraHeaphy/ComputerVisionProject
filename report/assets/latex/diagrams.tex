@@ -46,15 +46,17 @@
   \node[team, below=of c1, text width=40mm] (reg) {Register remaining keyframes, refine};
   \node[choice, below=of reg] (c2) {$\geq 60\%$ of keyframes\\ registered?};
   \node[choice, below=of c2] (c3) {Alignment RMSE\\ $\leq 3$\,cm?};
-  \node[team, below=of c3, text width=40mm] (sfm) {Keep our poses\\ \texttt{poseSource = SFM}};
+  \node[choice, below=of c3] (metric) {Any valid metric\\points?};
+  \node[team, below=of metric, text width=40mm] (sfm) {Keep our poses\\ \texttt{poseSource = SFM}};
   \node[team, right=45mm of c2, text width=44mm] (fb) {Triangulate all tracks with ARCore poses\\ \texttt{poseSource = ARCORE}, reason recorded};
   \node[choice, below=of fb] (c4) {Any points?};
   \node[data, right=of c4, text width=26mm] (err) {\texttt{Reconstruction-}\\ \texttt{Exception}};
   \node[data, below=of c4, text width=40mm] (out) {Metric sparse reconstruction};
   \draw[flow] (in)--(c1); \draw[flow] (c1)--node[lab]{yes}(reg); \draw[flow] (reg)--(c2);
-  \draw[flow] (c2)--node[lab]{yes}(c3); \draw[flow] (c3)--node[lab]{yes}(sfm);
+  \draw[flow] (c2)--node[lab]{yes}(c3); \draw[flow] (c3)--node[lab]{yes}(metric); \draw[flow] (metric)--node[lab]{yes}(sfm);
   \draw[flow] (c1)-|node[lab, pos=0.25]{no}(fb); \draw[flow] (c2)--node[lab]{no}(fb);
   \draw[flow] (c3.east)--node[lab, pos=0.4]{no}++(16mm,0)|-([yshift=-3mm]fb.west);
+  \draw[flow] (metric.east)--node[lab, pos=0.4]{no}++(23mm,0)|-([yshift=-6mm]fb.west);
   \draw[flow] (fb)--(c4); \draw[flow] (c4)--node[lab]{no}(err); \draw[flow] (c4)--node[lab]{yes}(out);
   \draw[flow] (sfm)-|(out);
 \end{tikzpicture}
