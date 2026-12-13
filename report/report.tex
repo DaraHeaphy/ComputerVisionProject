@@ -1,0 +1,440 @@
+\documentclass[conference]{assets/latex/IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[backend=biber,style=numeric,sorting=none,isbn=false]{biblatex}
+\addbibresource{assets/latex/report.bib}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{assets/latex/}}
+
+\begin{document}
+
+\title{CS6524 Computer Vision Final Project\\ Obi-Juan Scanobi: Structure from Motion}
+
+\author{\IEEEauthorblockN{Dara Heaphy}
+\IEEEauthorblockA{\textit{Student ID 23369914} \\
+University of Limerick}
+\and
+\IEEEauthorblockN{Daniel Moody}
+\IEEEauthorblockA{\textit{Student ID 23370157} \\
+University of Limerick}
+\and
+\IEEEauthorblockN{Nanda Vinayakrishnan}
+\IEEEauthorblockA{\textit{Student ID 23070854} \\
+University of Limerick}
+}
+
+\maketitle
+
+\begin{abstract}
+We built an offline Android app that reconstructs objects from phone images
+and places the resulting models in augmented reality at metric scale. Our
+incremental Structure from Motion (SfM) pipeline estimates camera poses and
+sparse points. We align the estimated path to ARCore and use ARCore poses if
+the estimate fails our checks. With 0.5\,px synthetic image noise, median
+point error was 2.0\,mm on a 20\,cm box. On a phone, one 128-keyframe scan
+kept the SfM poses and a separate chest scan used ARCore poses and produced
+13\,909 points. We show how closely spaced keyframes can prevent SfM from
+initialising when matching is limited to nearby views.
+Code: \url{https://github.com/DaraHeaphy/ComputerVisionProject}
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+Seeing how an object would look somewhere else in a room, before moving or
+buying it, needs a 3D model of that object at the right size. Most people don't
+have one, but they do have a phone. Our app lets the user walk around an object,
+builds a coloured 3D model on the phone, and anchors it on a real surface in
+augmented reality (AR). Nothing is uploaded, so it also works without a
+connection and the photos stay private.
+
+The computer vision problem is SfM: from images alone, find where the camera was
+for each one and where the points are in 3D. SfM has one gap that matters here.
+It can't tell a small object close up from a large one far away, so its result
+has no real size. ARCore tracks the phone in metres, and we use its path to fix
+the scale.
+
+\textbf{Commercial approaches.} Polycam builds models from photos, with cloud
+processing for full detail, and also has a LiDAR mode on devices with the
+sensor~\cite{polycam}. Epic's RealityScan shows a live point cloud and the
+photo positions in AR so the user can see what is missing, then downloads the
+processed model to the phone~\cite{realityscan}. Apple's Object Capture
+reconstructs on the device, but is limited to recent Apple
+hardware~\cite{objectcapture}. These produce polished textured meshes, but depend
+on cloud processing or specific hardware. Ours runs the whole reconstruction on an
+ordinary Android phone, and tells the user which poses were used and the
+reprojection error, instead of only showing a finished model.
+
+% =====================================================================
+\section{Theoretical Background}
+SfM reverses image formation. A camera turns a 3D point into a pixel in two
+steps: the point is first expressed relative to the camera, using the camera's
+position and orientation (its pose), and is then projected onto the image using
+the focal length and image centre (its intrinsics). ARCore gives us the
+intrinsics. SfM has to recover the poses and the 3D points from many such
+pixels~\cite{hartley2004,foundationsCVbook}. Incremental SfM does this one
+camera at a time~\cite{snavely2006,schoenberger2016}.
+
+\textbf{Features.} The same physical point has to be found in several images.
+ORB~\cite{rublee2011} detects FAST corners on an image pyramid and describes the
+patch around each with 256 binary brightness comparisons, rotated to the
+corner's direction. Two descriptors are compared by counting differing bits, which is very
+fast. SIFT~\cite{lowe2004} finds blobs in scale space and describes them with
+gradient histograms, which is slower but more precise. Lowe's ratio test drops a
+match when the second-best candidate is nearly as good as the best.
+
+\textbf{Two views.} When two cameras see the same point, the two camera centres
+and the point form a triangle, so they all lie in one plane. This means that a
+pixel in the first image can only match pixels along one line in the second. The
+essential matrix describes this rule for a pair of images, and depends only on
+the rotation between the cameras and the direction from one to the
+other~\cite{hartley2004}. Five matches are enough to solve for
+it~\cite{nister2004}. Some matches are always wrong, so this runs inside
+RANSAC~\cite{fischler1981}: fit the matrix to five random matches, count how many
+others agree, repeat, and keep the best. With half the matches wrong, about 220
+tries give a 99.9\% chance of one clean sample. The essential matrix can be split
+into four possible poses, and the right one puts the points in front of both
+cameras. It gives the direction between the cameras but not the distance, which
+is the scale problem from the introduction.
+
+\textbf{Triangulation.} Once the poses are known, each pixel defines a ray from
+its camera into the scene, and the 3D point should be where the rays from
+different cameras meet. Because of noise they never meet exactly, so we use the
+linear method~\cite{hartley2004}: every view adds two linear constraints on the
+point's position, and a singular value decomposition (SVD) finds the position
+that fits all of them best in the least-squares sense. If the rays are almost
+parallel, a tiny pixel error moves the point a long way in depth, so the angle
+between rays matters as much as the number of views.
+
+\textbf{Adding cameras.} Once some 3D points exist, a new camera's pose follows
+from its 2D--3D matches (Perspective-$n$-Point). EPnP solves this by writing the
+points as weighted sums of four control points~\cite{lepetit2009}. Since all
+cameras are solved against the same points, they share one scale. Errors still
+build up from camera to camera, so full systems finish with bundle adjustment,
+which minimises the reprojection error over all poses and points
+together~\cite{triggs2000}.
+
+\textbf{Metric scale.} We now have two versions of the camera path: ours, with no
+real size, and ARCore's, in metres. Umeyama's method~\cite{umeyama1991} finds the
+one scale, rotation and translation that bring our camera centres as close as
+possible to ARCore's, by minimising the mean squared distance between matching
+centres. It first lines up the averages of the two paths, then gets the rotation
+and scale from an SVD of how the paths vary together, so no iteration or starting
+guess is needed. It needs at least three centres that aren't on one line.
+
+\textbf{Where else it is used.} The same geometry is behind aerial mapping,
+heritage recording, camera tracking for film effects, and the visual SLAM used
+by robots, cars and AR headsets. ARCore's own tracking is a relative of it that
+also uses the motion sensors.
+
+% =====================================================================
+\section{Implementation}
+The app is written in Kotlin and uses OpenCV for the numerical solvers (ORB,
+the essential matrix, PnP). The logic around them, the triangulation, the alignment and the depth
+fusion are ours. Fig.~\ref{fig:pipeline} shows the pipeline and
+Fig.~\ref{fig:modules} the modules, which are named after its stages.
+
+\textbf{Where the computer vision is.} The computer vision code is in
+\texttt{sfm/frontend}, \texttt{sfm/backend} and \texttt{fusion}, and starts at
+\texttt{execute()} in \texttt{SfmReconstructor.kt}. These modules don't depend on
+Android, so we could test them on a laptop while only one of us had an ARCore
+phone. Everything under \texttt{app/} is the Android app around them: screens,
+drawing and storage. \texttt{capture} is in between, since it holds our keyframe
+rule but also reads images and depth from ARCore. The headings below name the
+folder each part is in, and the \href{https://github.com/DaraHeaphy/ComputerVisionProject/blob/report/README.md}{report branch README} links each pipeline step to its source file.
+
+\subsection{Capture (\texttt{capture})}
+The user taps the base of the object to place a scan box, which later decides
+what is kept. A frame becomes a keyframe when the camera has moved 5\,cm or
+turned $10^\circ$ since the last one, up to 128. A keyframe holds the
+640$\times$480 image, its intrinsics, the ARCore pose and, if the phone supports
+it, a raw depth image. ARCore uses OpenGL camera axes and OpenCV doesn't, so we
+convert once at capture and nowhere else. We measure motion relative to the box's
+anchor because ARCore can shift its world origin during a scan.
+
+\subsection{Matching and tracks (\texttt{sfm/frontend})}
+We chose ORB because it is cheap, with up to 10\,000 features per image in the
+app. Each keyframe is matched with the next three by brute force (ratio 0.75),
+since neighbouring views overlap most and matching all pairs of 128 keyframes
+would mean 8128 pairs instead of 378. Matches must then fit one essential matrix
+within 1\,px, and a pair needs 30 inliers. Union-find joins the pairwise matches
+into tracks. A track with two different keypoints in one image can't be a single
+point, so we drop all of it.
+
+\subsection{Camera poses (\texttt{sfm/backend})}
+We start from the pair with the most inliers among those whose median match
+moved more than 20\,px, because a pair with no parallax has many matches but
+useless depth. Every new point must be in front of its cameras, reproject within
+2\,px and have rays at least $2^\circ$ apart. We measure that angle between the
+observed rays. If the camera only rotates, the triangulated point lands on the
+camera centre, and rays drawn to that point can show a large but meaningless
+angle.
+
+Next we add the keyframe that sees the most existing points, using EPnP in
+RANSAC (4\,px, at least 20 inliers) and then Levenberg--Marquardt, and
+triangulate whatever has become visible. A keyframe that fails is tried again
+only when it sees more points, and is otherwise left out.
+
+In place of bundle adjustment we run three rounds of a simpler version: refine
+each pose with the points fixed, then triangulate every point again with the
+poses fixed. It needs no extra solver library on the phone, and
+Table~\ref{tab:refine} shows what it buys.
+
+\subsection{Metric alignment and fallback (\texttt{sfm/backend})}
+Umeyama's fit moves our poses and points into ARCore's world. The remaining RMSE
+tells us how well the two paths agree. If initialisation fails, fewer than 60\%
+of keyframes register, or the RMSE is over 3\,cm, we discard our poses. An unavailable alignment or an empty metric point
+set also triggers fallback. We then triangulate the same tracks with ARCore's
+poses (Fig.~\ref{fig:decision}). The matches
+and points are then still ours but the poses are not, so every result records
+its pose source and the app shows it.
+
+\subsection{Model (\texttt{fusion})}
+Points are cropped to the scan box and take the colour of the first keyframe
+that saw them. The sparse cloud is too thin to look like an object, so we add
+ARCore's raw depth, which comes with a confidence per pixel~\cite{arcoredepth}.
+We drop depth below 0.5 confidence, project the rest into a 1\,cm voxel grid, and
+average position and colour weighted by confidence. A voxel has to be seen by
+two keyframes, because errors in a single depth image rarely repeat. Neighbouring
+depth pixels are joined into triangles unless an edge is longer than 3\,cm,
+which stops the mesh from bridging the object and the background. The result is
+saved on the phone and drawn at an ARCore anchor in metres, so it needs no
+scaling by hand.
+
+% =====================================================================
+\section{Testing Methodology}
+\textbf{Synthetic scans.} Real scans have no ground truth, so most of our
+numbers come from a generated scene: a 20\,cm box on a table, seen by 24 cameras
+on a $240^\circ$ arc of radius 0.55\,m, in 320$\times$240 images. We add pixel
+noise, 2\% wrong matches and noise on the ARCore positions (0.5\,px and 3\,mm
+unless stated). It tests everything after matching. We report the median
+distance between reconstructed and true points, over 20 random scenes per row.
+
+\textbf{Matching.} A textured poster is rendered from known cameras, so the
+true position of every match is known.
+
+\textbf{Unit tests.} 82 tests cover geometry, tracks, triangulation, alignment,
+fallback, fusion, storage and gestures. All pass. They include edge cases such as
+points behind the camera, collinear camera paths, damaged files and cancelling a
+scan halfway.
+
+\textbf{On the phone.} We inspected two saved 128-keyframe runs from a POCO F8
+Ultra, selected to illustrate the two pose sources. We read the stored point
+counts, pose source, processing time and reprojection error. One run captured
+a textured chest on white paper. The saved files cannot establish a success
+rate or physical dimension error for real scans.
+
+% =====================================================================
+\section{Results}
+
+\subsection{Accuracy}
+\begin{table}[t]
+\caption{Synthetic scans, 20 scenes per row. SfM: scans that kept our poses;
+error: median point error over scenes (worst scene in brackets).}
+\label{tab:acc}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Condition & SfM & Reproj. (px) & Error (mm) \\
+\midrule
+0.25\,px noise & 20/20 & 0.34 & 1.8 (6.1) \\
+0.5\,px noise & 20/20 & 0.63 & 2.0 (8.6) \\
+1\,px noise & 19/20 & 1.02 & 2.6 (9.9) \\
+2\,px noise & 15/20 & 1.12 & 5.9 (15.5) \\
+\midrule
+10\% wrong matches & 20/20 & 0.61 & 2.0 (8.0) \\
+20\% wrong matches & 20/20 & 0.62 & 2.7 (18.1) \\
+\midrule
+ARCore noise 1\,cm & 20/20 & 0.63 & 5.3 (10.2) \\
+ARCore noise 2\,cm & 3/20 & 0.87 & 21.3 (31.6) \\
+ARCore noise 3\,cm & 0/20 & 0.87 & 34.1 (48.4) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:acc} shows that wrong matches hardly matter, since RANSAC and the
+reprojection check remove them. Pixel noise matters more. In our repeatable
+benchmark (one scene), the box's width, height and depth are within 1.1\% at
+0.5\,px noise and 4.2\% at 1\,px. Low texture (15 points per face) still works
+there, with 80 points instead of 660. A camera that only rotates fails with a
+clear error, as it should, because there is no parallax.
+
+\begin{table}[t]
+\caption{Effect of the refinement rounds (20 scenes, our poses always kept,
+laptop time).}
+\label{tab:refine}
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{0.5\,px noise} & \multicolumn{2}{c}{1\,px noise} \\
+Rounds & Error (mm) & Time (ms) & Error (mm) & Time (ms) \\
+\midrule
+0 & 5.1 & 72 & 8.0 & 138 \\
+1 & 3.6 & 215 & 5.6 & 431 \\
+3 (used) & 2.0 & 491 & 2.6 & 942 \\
+10 & 1.6 & 1411 & 2.0 & 2615 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Refinement cuts the error by 60--67\% (Table~\ref{tab:refine}). Ten rounds are a
+little better still but take almost three times as long, so we stayed at three.
+
+\subsection{ORB against SIFT}
+\begin{table}[t]
+\caption{Matching six poster views (12 pairs, laptop). Error is against the true
+position; kept means in a consistent track.}
+\label{tab:feat}
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Detector & Keypoints & Kept & Error (px) & Time (ms) \\
+\midrule
+ORB, 2000 & 2000 & 11\,150 & 0.66 & 412 \\
+ORB, 10\,000 & 8233 & 45\,035 & 0.68 & 1546 \\
+SIFT & 1525 & 11\,220 & 0.10 & 984 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On these six poster views, median correspondence error was 0.10\,px with
+SIFT and 0.66--0.68\,px with ORB (Table~\ref{tab:feat}). The 10\,000-feature
+ORB run retained more matches than the 2\,000-feature run. An independent
+rerun reproduced the errors to two decimal places. Its ORB counts were
+11\,046 and 45\,006, while SIFT retained 11\,220 matches. The table gives
+the counts and times from the original run on the laptop. The experiment
+compares feature matching on a single flat poster. Phone processing time
+and 3D reconstruction quality require separate measurements.
+
+\subsection{On the phone}
+\begin{figure}[t]
+\centerline{\includegraphics[width=0.62\columnwidth]{chest.png}}
+\caption{The reconstructed chest (right) placed beside the real one (left) on
+the POCO F8 Ultra, with the app's report below.}
+\label{fig:chest}
+\end{figure}
+
+Fig.~\ref{fig:chest} shows a 128-keyframe scan of a chest. The shape, the
+yellow straps and the clasp are recognisable and the size looks right beside the
+real one. Of the 13\,909 points, 6544 come from our tracks and 7365 from depth.
+The mean reprojection error is 0.50\,px. White points around the base are the
+paper under the chest, which was inside the scan box.
+
+The chest used ARCore poses. Its 128/128 count describes the poses used
+for triangulation. A separate phone scan kept SfM poses for all 128 frames
+and produced 6248 sparse points. Its 2.65\,cm alignment RMSE measures agreement
+between the camera paths.
+
+\begin{table}[t]
+\caption{Two saved phone runs, each with 128 keyframes.}
+\label{tab:phone}
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Measure & Chest & Second run \\
+\midrule
+Pose source & ARCore & SfM \\
+Sparse points & 6544 & 6248 \\
+Depth points & 7365 & 0 \\
+Mean reprojection error (px) & 0.498 & 0.363 \\
+Reconstruction time (s) & 73.384 & 70.759 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{User-facing performance.} The app reports progress during
+reconstruction and shows the pose source in the result. Table~\ref{tab:phone}
+times the reconstruction pipeline on the worker, from matching through model
+validation. Both runs used 128 keyframes, the capture limit. We did not
+measure capture time or the delay from the start of reconstruction to the
+first usable preview. The original 30\,s target assumed about 30 keyframes,
+a smaller workload than either phone run.
+
+% =====================================================================
+\section{Discussion and Failure Analysis}
+
+\begin{table}[t]
+\caption{Why dense captures fall back (synthetic, 5 scenes per row). Shift:
+largest median match movement of any pair.}
+\label{tab:dense}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Keyframes on the arc & Matched with next & Shift (px) & SfM kept \\
+\midrule
+24 & 3 & 28.5 & 5/5 \\
+30 & 3 & 22.8 & 5/5 \\
+36 & 3 & 19.0 & 0/5 \\
+48 & 3 & 14.1 & 0/5 \\
+48 & 8 & 36.4 & 5/5 \\
+72 & 8 & 24.7 & 4/5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{More keyframes can be worse.} We raised the keyframe limit to 128 during
+development. Table~\ref{tab:dense} shows a possible side effect. With more keyframes
+on the same arc, neighbours are closer together, and since we only match the next
+three, no pair reaches the 20\,px needed to start. SfM then never begins, however
+good the images are. Matching the next eight brings it back. Simulated at the
+phone's resolution with 5\,cm steps at 0.55\,m, the best pair moves 25.6\,px, so
+it passes, but with little margin. Standing further back can reduce image
+displacement for the same translation. Turning on the spot can move features
+in the image considerably while providing no translational baseline.
+
+We can't say yet that this is what happened to the chest. The other candidate is
+drift: we never match the end of a walk back to its start, so over 128 keyframes
+our path could bend by more than the 3\,cm we allow. The saved chest result
+records the fallback pose source. The reason for this fallback is unconfirmed.
+
+\textbf{The fallback can pick the worse option.} RMSE measures disagreement, not
+who is wrong. With 2\,cm of noise on ARCore's positions, the 3\,cm limit rejected
+our poses in 17 of 20 scenes and the error was 21\,mm. Keeping our poses in all
+20 would have given 9.8\,mm, because the fit averages ARCore's noise over the
+whole path while the fallback uses each noisy pose directly. Our simulated noise
+is independent per frame, though, and real ARCore error is more likely a slow
+drift, so we wouldn't remove the limit based on this alone.
+
+\textbf{Low reprojection error isn't proof.} The chest scan has 0.50\,px and
+still failed our pose check. In Table~\ref{tab:acc} the reprojection error is the
+same 0.63\,px with 3\,mm and 1\,cm of ARCore noise, while the real error more
+than doubles. It only says that the points fit the poses, not that the scale is
+right, so the pose source and the RMSE have to be read with it. The app shows the
+first but not yet the second.
+
+\textbf{Time.} Triangulation asks OpenCV for a full SVD, including a
+$2n\times2n$ matrix for a point seen in $n$ views that we never use. That gets
+expensive on long tracks, and the fallback repeats it every time it drops a bad
+view. In a test on the laptop, not requesting that matrix took the fallback for
+48 synthetic keyframes from 5.2\,s to 0.23\,s. We haven't measured it on the phone, where
+matching 10\,000 features per image is also a large cost.
+
+\textbf{What we'd do next.} Choose the starting pair from keyframes further
+apart, match the end of the scan to its start, and follow with real bundle
+adjustment. Then try SIFT on real scans, and tell the user during the scan when
+the views have too little parallax.
+
+% =====================================================================
+\section{Conclusion}
+The app scans, reconstructs, saves and places objects in AR offline. One
+phone scan kept the image-derived poses, while the chest used ARCore fallback.
+We measured point accuracy against synthetic ground truth. Real-world
+dimensional accuracy remains unmeasured. Matching only nearby frames made
+initialisation sensitive to capture spacing in the synthetic tests.
+
+\printbibliography
+
+\clearpage
+\onecolumn
+\section*{Supplementary Material: Diagrams}
+\input{assets/latex/diagrams.tex}
+
+\end{document}

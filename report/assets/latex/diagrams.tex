@@ -1,0 +1,110 @@
+% Supplementary diagrams. Drawn from the code on main.
+\tikzset{
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=9mm, inner sep=4pt},
+  team/.style={box, fill=blue!8},
+  arcore/.style={box, fill=orange!18},
+  vision/.style={box, fill=green!18, very thick},
+  android/.style={box, fill=gray!12},
+  mixed/.style={box, fill=green!18, dashed},
+  data/.style={box, fill=gray!12, rounded corners=0pt},
+  choice/.style={draw, diamond, aspect=2.4, align=center, font=\footnotesize, inner sep=1pt, fill=yellow!18},
+  flow/.style={-{Stealth[length=2mm]}, thick},
+  lab/.style={font=\scriptsize, align=center, fill=white, inner sep=1.5pt},
+}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=7mm and 9mm]
+  \node[arcore, text width=30mm] (frame) {ARCore frame\\ image, intrinsics, pose, raw depth};
+  \node[team, right=of frame, text width=30mm] (key) {Keyframe selection\\ 5\,cm or $10^\circ$, max.\ 128};
+  \node[team, right=of key, text width=30mm] (orb) {ORB + ratio test\\ next 3 keyframes};
+  \node[team, right=of orb, text width=30mm] (ver) {Essential-matrix RANSAC\\ $\geq 30$ inliers};
+  \node[team, below=of ver, text width=30mm] (tracks) {Union-find tracks\\ drop conflicts};
+  \node[team, left=of tracks, text width=30mm] (init) {Two-view initialisation};
+  \node[team, left=of init, text width=30mm] (pnp) {Incremental PnP and triangulation};
+  \node[team, left=of pnp, text width=30mm] (ref) {Alternating refinement\\ 3 rounds};
+  \node[team, below=of ref, text width=30mm] (um) {Umeyama alignment to ARCore path};
+  \node[team, right=of um, text width=30mm] (crop) {Crop to scan box, colour};
+  \node[team, right=of crop, text width=30mm] (fuse) {Depth fusion and surface mesh};
+  \node[team, right=of fuse, text width=30mm] (store) {Validate, save on device};
+  \node[arcore, below=of store, text width=30mm] (place) {Anchor and live tracking};
+  \node[team, left=of place, text width=30mm] (draw) {OpenGL renderer};
+  \draw[flow] (frame)--(key); \draw[flow] (key)--(orb); \draw[flow] (orb)--(ver); \draw[flow] (ver)--(tracks);
+  \draw[flow] (tracks)--(init); \draw[flow] (init)--(pnp); \draw[flow] (pnp)--(ref); \draw[flow] (ref)--(um);
+  \draw[flow] (um)--(crop); \draw[flow] (crop)--(fuse); \draw[flow] (fuse)--(store);
+  \draw[flow] (store)--(place); \draw[flow] (place)--(draw);
+\end{tikzpicture}
+\caption{Pipeline from camera frame to placed model. Blue: written by the team (using OpenCV solvers). Orange: provided by ARCore.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=8mm and 14mm]
+  \node[data, text width=34mm] (in) {Tracks and verified pairs};
+  \node[choice, below=of in] (c1) {Initial pair gives\\ $\geq 30$ points?};
+  \node[team, below=of c1, text width=40mm] (reg) {Register remaining keyframes, refine};
+  \node[choice, below=of reg] (c2) {$\geq 60\%$ of keyframes\\ registered?};
+  \node[choice, below=of c2] (c3) {Alignment RMSE\\ $\leq 3$\,cm?};
+  \node[choice, below=of c3] (metric) {Any valid metric\\points?};
+  \node[team, below=of metric, text width=40mm] (sfm) {Keep our poses\\ \texttt{poseSource = SFM}};
+  \node[team, right=45mm of c2, text width=44mm] (fb) {Triangulate all tracks with ARCore poses\\ \texttt{poseSource = ARCORE}, reason recorded};
+  \node[choice, below=of fb] (c4) {Any points?};
+  \node[data, right=of c4, text width=26mm] (err) {\texttt{Reconstruction-}\\ \texttt{Exception}};
+  \node[data, below=of c4, text width=40mm] (out) {Metric sparse reconstruction};
+  \draw[flow] (in)--(c1); \draw[flow] (c1)--node[lab]{yes}(reg); \draw[flow] (reg)--(c2);
+  \draw[flow] (c2)--node[lab]{yes}(c3); \draw[flow] (c3)--node[lab]{yes}(metric); \draw[flow] (metric)--node[lab]{yes}(sfm);
+  \draw[flow] (c1)-|node[lab, pos=0.25]{no}(fb); \draw[flow] (c2)--node[lab]{no}(fb);
+  \draw[flow] (c3.east)--node[lab, pos=0.4]{no}++(16mm,0)|-([yshift=-3mm]fb.west);
+  \draw[flow] (metric.east)--node[lab, pos=0.4]{no}++(23mm,0)|-([yshift=-6mm]fb.west);
+  \draw[flow] (fb)--(c4); \draw[flow] (c4)--node[lab]{no}(err); \draw[flow] (c4)--node[lab]{yes}(out);
+  \draw[flow] (sfm)-|(out);
+\end{tikzpicture}
+\caption{How the back end decides whether to keep its own camera poses (\texttt{SfmBackend.kt}).}
+\label{fig:decision}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=10mm and 12mm]
+  \node[android, text width=46mm] (session) {\texttt{app/session}\\ ARCore session, screens, GL loop};
+  \node[mixed, below left=of session, text width=32mm] (capture) {\texttt{capture}\\ keyframes, raw depth, fixtures};
+  \node[vision, below=of session, text width=34mm] (fusion) {\texttt{fusion}\\ \texttt{SfmReconstructor}, assembly, depth, mesh};
+  \node[vision, below right=of session, text width=32mm] (front) {\texttt{sfm/frontend}\\ ORB or SIFT, matching, tracks};
+  \node[android, left=of capture, text width=28mm] (render) {\texttt{app/render}\\ points, mesh, box};
+  \node[android, right=of front, text width=28mm] (storage) {\texttt{app/storage}\\ saved scans};
+  \node[vision, below=of fusion, text width=34mm] (back) {\texttt{sfm/backend}\\ poses, triangulation, alignment};
+  \node[box, below=of back, text width=62mm] (shared) {\texttt{shared}: \texttt{Keyframe}, \texttt{VerifiedPair}, \texttt{ScanVolume},\\ \texttt{ScannedModel}, \texttt{FrontEnd}, \texttt{Reconstructor}};
+  \draw[flow] (session)--(capture); \draw[flow] (session)--(fusion); \draw[flow] (session)--(front);
+  \draw[flow] (session.west)-|(render); \draw[flow] (session.east)-|(storage);
+  \draw[flow] (fusion)--(back); \draw[flow] (back)--(shared);
+  \draw[flow] (capture)|-([yshift=1mm]shared.west); \draw[flow] (front)|-([yshift=1mm]shared.east);
+  \draw[flow] (render)|-([yshift=-2mm]shared.west); \draw[flow] (storage)|-([yshift=-2mm]shared.east);
+\end{tikzpicture}}
+\caption{Source modules and their dependencies. Green with a thick border: computer vision. Green with a dashed border: keyframe selection plus ARCore input. Grey: the Android app. White: shared data types. An arrow points from a module to the one it uses. \texttt{fusion} reaches the front end only through the \texttt{FrontEnd} interface, so the back end can be tested without images.}
+\label{fig:modules}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=33mm, y=-7.2mm]
+  \foreach \i/\n in {0/User, 1/GL thread, 2/ARCore, 3/Worker thread, 4/Storage}
+    { \node[box, fill=gray!12, minimum width=24mm] at (\i,0) {\n}; \draw[dashed, gray] (\i,0.75)--(\i,13.6); }
+  \newcommand{\msg}[4]{\draw[flow] (#1,#3)--node[lab, above, fill=none]{#4}(#2,#3);}
+  \msg{0}{1}{1.8}{tap base of object}
+  \msg{1}{2}{2.8}{hit test, create anchor}
+  \msg{0}{1}{3.8}{start scan}
+  \msg{2}{1}{4.8}{frame, pose, depth}
+  \node[lab, draw] at (1,5.6) {keep keyframe if camera moved};
+  \msg{0}{1}{6.8}{finish scan}
+  \msg{1}{3}{7.8}{keyframes and scan box}
+  \node[lab, draw] at (3,8.6) {match, SfM, align, fuse, mesh};
+  \msg{3}{1}{9.8}{progress, then model and report}
+  \msg{3}{4}{10.8}{save (on request)}
+  \msg{0}{1}{11.8}{tap to place}
+  \msg{1}{2}{12.8}{new anchor, tracked every frame}
+\end{tikzpicture}
+\caption{Interaction between threads during a scan and placement. UI callbacks on the main thread are left out.}
+\label{fig:sequence}
+\end{figure}
