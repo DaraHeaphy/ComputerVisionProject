@@ -17,6 +17,7 @@ enum class FeatureDetectorType(internal val descriptorDistanceNorm: Int) {
      *  Slower than ORB but more robust to changes of scale and viewpoint. */
     SIFT(Core.NORM_L2);
 
+    /** Creates a new OpenCV detector of this type that keeps at most [maximumKeypointsPerImage] keypoints. */
     internal fun createOpenCvDetector(maximumKeypointsPerImage: Int): Feature2D = when (this) {
         ORB -> org.opencv.features2d.ORB.create(maximumKeypointsPerImage)
         SIFT -> org.opencv.features2d.SIFT.create(maximumKeypointsPerImage)

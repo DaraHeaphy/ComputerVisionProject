@@ -4,12 +4,15 @@ import android.graphics.ImageFormat
 import android.media.Image
 import kotlin.math.roundToInt
 
+/** A camera image as packed row-major luminance (1 byte per pixel) and RGB888 (3 bytes per pixel). */
 internal class PackedCameraPixels(
     val luminanceBytes: ByteArray,
     val rgb888Bytes: ByteArray,
 )
 
+/** Converts Android YUV_420_888 camera images, with arbitrary row and pixel strides, into packed planes. */
 internal object Yuv420CameraImageConverter {
+    /** Copies the Y plane as the gray image and converts Y, Cb, Cr to RGB. Throws if the image is not YUV_420_888. */
     fun copyToPackedLuminanceAndRgb(cameraImage: Image): PackedCameraPixels {
         require(cameraImage.format == ImageFormat.YUV_420_888) {
             "Expected YUV_420_888 camera image format, got ${cameraImage.format}."
@@ -32,6 +35,7 @@ internal object Yuv420CameraImageConverter {
         return PackedCameraPixels(packedLuminanceBytes, packedRgb888Bytes)
     }
 
+    /** Copies the Y plane row by row, dropping any row padding. */
     private fun copyLuminancePlaneToPackedRows(
         luminancePlane: Image.Plane,
         imageWidthPixels: Int,
@@ -47,6 +51,7 @@ internal object Yuv420CameraImageConverter {
         }
     }
 
+    /** Converts every pixel to RGB, sharing each Cb and Cr sample across a 2x2 block of luminance pixels (4:2:0 subsampling). */
     private fun writePackedRgb888FromLuminanceAndChroma(
         imageWidthPixels: Int,
         imageHeightPixels: Int,
@@ -90,6 +95,7 @@ internal object Yuv420CameraImageConverter {
         }
     }
 
+    /** Converts one Y, Cb, Cr sample to RGB with full-range BT.601 coefficients, the transform Camera2 uses by default. */
     private fun writeRgb888PixelFromYuvSamples(
         luminanceSample: Int,
         cbSample: Int,
@@ -109,6 +115,7 @@ internal object Yuv420CameraImageConverter {
         packedRgb888Bytes[firstRgbChannelByteIndex + 2] = roundAndClampToRgbChannelByte(blueChannelValue)
     }
 
+    /** Rounds a channel value and clamps it to 0..255. */
     private fun roundAndClampToRgbChannelByte(channelValue: Double): Byte =
         channelValue.roundToInt().coerceIn(0, MAX_UNSIGNED_BYTE_VALUE).toByte()
 

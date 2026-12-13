@@ -9,9 +9,14 @@ import com.scantoar.shared.DepthFrame
 import com.scantoar.shared.Intrinsics
 import java.nio.ByteOrder
 
+/** Copies ARCore's raw depth and confidence images into a [DepthFrame], skipping depth images that are not new. */
 internal class ArCoreRawDepthCapture {
     private var lastCapturedDepthTimestampNanoseconds: Long? = null
 
+    /**
+     * Returns this frame's raw depth if ARCore has a new measurement, or null if depth is not yet available,
+     * tracking is lost, or the depth image is a reprojection of one already captured.
+     */
     fun tryCaptureDepthForKeyframe(arCoreFrame: Frame): DepthFrame? = try {
         arCoreFrame.acquireRawDepthImage16Bits().use readNewDepthImage@{ depthImage ->
             // ARCore can reproject a previous measurement into the current view without adding new depth evidence.
@@ -33,6 +38,7 @@ internal class ArCoreRawDepthCapture {
         null
     }
 
+    /** Copies the strided depth (16-bit millimetres) and confidence planes into packed row-major arrays. */
     private fun packDepthAndConfidence(
         depthImage: Image,
         confidenceImage: Image,
@@ -66,6 +72,7 @@ internal class ArCoreRawDepthCapture {
         )
     }
 
+    /** Scales the camera-texture intrinsics to the depth image's resolution, since raw depth uses the texture's field of view, which can differ from the CPU image's. */
     private fun scaleTextureIntrinsicsToDepthResolution(
         textureIntrinsics: CameraIntrinsics,
         depthWidth: Int,

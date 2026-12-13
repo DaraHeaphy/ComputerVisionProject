@@ -10,9 +10,19 @@ import org.opencv.core.MatOfPoint2f
 import org.opencv.core.Point
 import kotlin.math.hypot
 
+/**
+ * Bootstraps SfM from a single keyframe pair.
+ *
+ * The relative pose comes from the essential matrix (five-point algorithm in RANSAC) decomposed with recoverPose.
+ * The first camera defines the SfM frame and the baseline defines its unit length.
+ */
 class TwoViewInitializer(private val config: SfmConfig) {
 
-    // leaves the map empty when no candidate pair yields enough points
+    /**
+     * Tries candidate pairs, most inliers first, until one yields at least [SfmConfig.minInitialPoints] points.
+     *
+     * @return true if the map was initialised; on false the map is left empty.
+     */
     fun initializeFromBestPair(map: SparseMap, pairs: List<VerifiedPair>): Boolean {
         val indexById = keyframeIndexById(map.keyframes)
         for (pair in pairsWithParallaxMostInliersFirst(pairs).take(config.maxInitialPairAttempts)) {
@@ -23,10 +33,12 @@ class TwoViewInitializer(private val config: SfmConfig) {
         return false
     }
 
+    /** Pairs with enough matches and enough median displacement (parallax), sorted by match count, highest first. */
     private fun pairsWithParallaxMostInliersFirst(pairs: List<VerifiedPair>): List<VerifiedPair> =
         pairs.filter { it.trackIds.size >= config.minInitialPoints && medianDisplacementPx(it) > config.minInitialDisplacementPx }
             .sortedByDescending { it.trackIds.size }
 
+    /** Sets the two poses from the essential matrix and triangulates their shared tracks; resets the map if too few points survive. */
     private fun tryInitializeFrom(map: SparseMap, pair: VerifiedPair, indexA: Int, indexB: Int): Boolean {
         val bFromA = relativePoseFromEssentialMatrix(map, pair, indexA, indexB) ?: return false
         map.reset()
@@ -39,6 +51,7 @@ class TwoViewInitializer(private val config: SfmConfig) {
         return false
     }
 
+    /** Triangulates every track seen by both initial keyframes and keeps the points that pass [PointChecks.isAcceptable]. */
     private fun triangulateTracksSeenByBoth(map: SparseMap, indexA: Int, indexB: Int) {
         for (track in map.tracks) {
             val seenInA = track.observationIn(indexA) ?: continue
@@ -54,6 +67,12 @@ class TwoViewInitializer(private val config: SfmConfig) {
         }
     }
 
+    /**
+     * Estimates B's pose relative to A from the essential matrix, with the translation at unit length.
+     * Points are normalised first, so the two keyframes may have different intrinsics.
+     *
+     * @return the B-from-A transform, or null if RANSAC or pose recovery leaves too few inliers.
+     */
     private fun relativePoseFromEssentialMatrix(map: SparseMap, pair: VerifiedPair, indexA: Int, indexB: Int): RigidTransform? {
         val intrinsicsA = map.keyframes[indexA].intrinsics
         val intrinsicsB = map.keyframes[indexB].intrinsics
@@ -90,12 +109,14 @@ class TwoViewInitializer(private val config: SfmConfig) {
         }
     }
 
+    /** Converts packed (u, v) pixels into OpenCV points in normalised image coordinates. */
     private fun normalisedPoints(packedUv: FloatArray, intrinsics: Intrinsics): Array<Point> =
         Array(packedUv.size / 2) {
             val n = intrinsics.toNormalisedCoordinates(Pixel(packedUv[2 * it].toDouble(), packedUv[2 * it + 1].toDouble()))
             Point(n.u, n.v)
         }
 
+    /** The median pixel distance a match moves between the two keyframes, used as a cheap parallax measure. */
     private fun medianDisplacementPx(pair: VerifiedPair): Double {
         val displacements = pair.trackIds.indices.map {
             hypot(

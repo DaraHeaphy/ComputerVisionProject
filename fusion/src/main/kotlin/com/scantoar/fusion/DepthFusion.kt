@@ -10,19 +10,26 @@ import java.util.concurrent.CancellationException
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+/** Tuning parameters for [DepthFusion]. */
 data class DepthFusionConfig(
+    /** Edge length of a voxel; one output point is produced per occupied voxel. */
     val voxelSizeMetres: Double = 0.01,
-    // confidence in [0, 1]
+    /** Minimum ARCore depth confidence, in [0, 1], for a depth pixel to be used. */
     val minConfidence: Float = 0.5f,
-    // a surface seen by one keyframe only is more likely a depth artefact
+    /** Minimum number of distinct keyframes that must see a voxel; a surface seen by one keyframe only is more likely a depth artefact. */
     val minKeyframesPerVoxel: Int = 2,
+    /** Use every n-th depth pixel in each direction; 1 uses them all. */
     val pixelStride: Int = 1,
-    // bounds memory on a phone if the volume is large compared with the voxel size
+    /** Cap on allocated voxels, which bounds memory on a phone if the volume is large compared with the voxel size. */
     val maxVoxels: Int = 200_000,
 )
 
-// sparse voxel hash; each voxel keeps confidence-weighted sums of positions and colours
+/**
+ * A sparse voxel hash that averages depth observations.
+ * Each voxel keeps confidence-weighted sums of positions and colours, so its output point is a weighted centroid.
+ */
 class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int) {
+    /** Running confidence-weighted sums for one voxel, and how many distinct keyframes saw it. [id] is its creation order. */
     private class Voxel(val id: Int) {
         var weightedX = 0.0
         var weightedY = 0.0
@@ -37,11 +44,20 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
 
     private val voxelsByKey = HashMap<Long, Voxel>()
 
+    /** How many observations were discarded because they would have needed a new voxel beyond the cap. */
     var observationsDroppedAtCap = 0L
         private set
 
+    /** How many voxels are allocated. */
     val voxelCount get() = voxelsByKey.size
 
+    /**
+     * Adds one weighted, coloured 3D observation to the voxel containing [position].
+     * Non-finite positions, non-positive weights and points too far away to pack into a key are ignored.
+     * Keyframes must be added one after another for the per-voxel keyframe count to be correct.
+     *
+     * @return the id of the voxel that received the observation, or [MISSING_DEPTH_VOXEL] if it was ignored.
+     */
     internal fun addObservation(position: Vec3, rgb: FloatArray, weight: Double, keyframeIndex: Int): Int {
         if (!position.isFinite() || !(weight > 0.0) || !weight.isFinite()) return MISSING_DEPTH_VOXEL
         val key = keyFor(position) ?: return MISSING_DEPTH_VOXEL
@@ -67,8 +83,13 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
         return voxel.id
     }
 
+    /** One point per voxel seen by at least [minKeyframes] keyframes, at its weighted mean position and colour. */
     fun weightedCentroidsSeenBy(minKeyframes: Int): ColoredPoints = exportSurfaceVertices(minKeyframes).points
 
+    /**
+     * Like [weightedCentroidsSeenBy], but also returns which output vertex each voxel id became,
+     * so the mesh builder can turn voxel triangles into vertex indices.
+     */
     internal fun exportSurfaceVertices(minKeyframes: Int): FusedSurfaceVertices {
         val points = ColoredPointsBuilder()
         val vertexIndexByVoxelId = IntArray(voxelCount) { MISSING_DEPTH_VOXEL }
@@ -85,7 +106,7 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
         return FusedSurfaceVertices(points.build(), vertexIndexByVoxelId)
     }
 
-    // 21 signed bits per axis; null for points too far away to pack
+    /** Packs the voxel coordinates of [position] into one Long, 21 signed bits per axis; null for points too far away to pack. */
     private fun keyFor(position: Vec3): Long? {
         val ix = floor(position.x / voxelSizeMetres).toLong()
         val iy = floor(position.y / voxelSizeMetres).toLong()
@@ -100,9 +121,16 @@ class VoxelGrid(private val voxelSizeMetres: Double, private val maxVoxels: Int)
     }
 }
 
-// densifies the sparse model with arcore raw depth; keyframes without depth or pose are skipped
+/**
+ * Densifies the model by back-projecting ARCore raw depth from every posed keyframe into a voxel grid
+ * cropped to the scan volume. Keyframes without depth or without a pose are skipped.
+ */
 class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
 
+    /**
+     * The fused points, statistics about the fusion run and, when a surface could be built,
+     * the triangle indices of the depth mesh into [points].
+     */
     class Result(
         val points: ColoredPoints,
         val voxelsAllocated: Int,
@@ -111,6 +139,14 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
         val triangleIndices: IntArray? = null,
     )
 
+    /**
+     * Fuses the depth of every keyframe that has both a depth frame and a pose.
+     *
+     * @param cameraFromWorld one pose per keyframe, in the same metric AR world as [volume]; null entries are skipped.
+     * @param onProgress receives the fraction of keyframes processed, from 0 to 1.
+     * @return points in the scan volume's object frame, plus a triangle mesh built from neighbouring depth pixels.
+     * @throws CancellationException when the worker thread is interrupted between keyframes.
+     */
     fun fuse(
         keyframes: List<Keyframe>,
         cameraFromWorld: List<RigidTransform?>,
@@ -140,6 +176,11 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
         return Result(surfaceVertices.points, grid.voxelCount, grid.observationsDroppedAtCap, keyframesUsed, triangleIndices)
     }
 
+    /**
+     * Back-projects every confident depth pixel of one keyframe, keeps those inside the volume, colours them and adds them to [grid].
+     *
+     * @return the voxel id each depth pixel landed in, or [MISSING_DEPTH_VOXEL] for pixels that were skipped.
+     */
     private fun addKeyframeDepth(
         grid: VoxelGrid,
         crop: VolumeCrop,
@@ -168,17 +209,19 @@ class DepthFusion(private val config: DepthFusionConfig = DepthFusionConfig()) {
         return voxelIdsByDepthPixel
     }
 
+    /** Lifts depth pixel (u, v) at [depthMetres] into a 3D point in the camera frame with the inverse pinhole model. */
     private fun backProject(depth: DepthFrame, u: Int, v: Int, depthMetres: Double): Vec3 {
         val k = depth.intrinsics
         return Vec3((u - k.cx) * depthMetres / k.fx, (v - k.cy) * depthMetres / k.fy, depthMetres)
     }
 
-    // depth and colour images share a camera centre but not a resolution, so reproject with the colour intrinsics
+    /** Projects a camera-frame point into the colour image. Depth and colour share a camera centre but not a resolution, so the colour intrinsics are used. */
     private fun colourPixelOf(keyframe: Keyframe, cameraPoint: Vec3): Pixel {
         val k = keyframe.intrinsics
         return Pixel(k.fx * cameraPoint.x / cameraPoint.z + k.cx, k.fy * cameraPoint.y / cameraPoint.z + k.cy)
     }
 
+    /** Checks that the depth and confidence arrays have one entry per pixel of the depth intrinsics. */
     private fun requireDepthMatchesIntrinsics(keyframe: Keyframe, depth: DepthFrame) {
         val pixelCount = depth.intrinsics.width * depth.intrinsics.height
         require(depth.depthMm.size == pixelCount && depth.confidence.size == pixelCount) {

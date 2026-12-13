@@ -2,7 +2,14 @@ package com.scantoar.render
 
 import android.opengl.GLES20 as Gl
 
+/** Compiles and links GLSL shader programs. */
 internal object GlShaderPrograms {
+    /**
+     * Compiles both shaders, links them into a program and deletes the shader objects.
+     *
+     * @return the program id.
+     * @throws IllegalStateException with OpenGL's info log if compiling or linking fails.
+     */
     fun compileAndLinkShaderProgram(vertexShaderSource: String, fragmentShaderSource: String): Int {
         val vertexShader = compileShader(Gl.GL_VERTEX_SHADER, vertexShaderSource)
         val fragmentShader = compileShader(Gl.GL_FRAGMENT_SHADER, fragmentShaderSource)
@@ -19,6 +26,7 @@ internal object GlShaderPrograms {
         return shaderProgram
     }
 
+    /** Compiles one shader of [shaderType]; throws with the compiler log on failure. */
     private fun compileShader(shaderType: Int, shaderSource: String): Int {
         val shader = Gl.glCreateShader(shaderType)
         Gl.glShaderSource(shader, shaderSource)

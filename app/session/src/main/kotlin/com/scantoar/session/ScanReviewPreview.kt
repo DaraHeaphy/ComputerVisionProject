@@ -9,6 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
+/** An orbit camera that frames a reconstructed model on a plain background, for reviewing it away from the AR scene. */
 internal class ScanReviewPreview {
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -19,11 +20,13 @@ internal class ScanReviewPreview {
     private var yaw = 0.73f
     private var pitch = 0.41f
 
+    /** Turns the view by a drag given as fractions of the viewport width; pitch is limited so the view never flips. */
     fun orbit(horizontalFraction: Float, verticalFraction: Float) {
         yaw += horizontalFraction * 4f
         pitch = (pitch + verticalFraction * 4f).coerceIn(-1.3f, 1.3f)
     }
 
+    /** Frames the model when it changes, sets a perspective projection that fits its bounding sphere and draws it. */
     fun draw(display: ScanReviewDisplay, renderer: ScannedModelRenderer, width: Int, height: Int) {
         if (display.model !== framedModel) frameModel(display.model)
         val aspectRatio = width.toFloat() / height
@@ -43,6 +46,7 @@ internal class ScanReviewPreview {
         renderer.drawModel(projection, view, modelTransform, display.pointLimit)
     }
 
+    /** Centres the camera on the model's bounding box and sizes the view to its bounding sphere. */
     private fun frameModel(model: ScannedModel) {
         framedModel = model
         yaw = 0.73f

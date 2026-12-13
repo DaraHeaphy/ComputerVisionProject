@@ -2,6 +2,7 @@ package com.scantoar.storage
 
 import java.io.ByteArrayOutputStream
 
+/** Converts user-chosen scan names to safe file names and back, without two names ever sharing a file. */
 internal object ReversibleScanNameEncoding {
     private const val MAXIMUM_ENCODED_FILE_NAME_LENGTH = 200
 
@@ -24,6 +25,7 @@ internal object ReversibleScanNameEncoding {
         return encodedFileName.toString()
     }
 
+    /** Reverses [convertScanNameToEncodedFileName]; returns null for a malformed %XX escape. */
     fun convertEncodedFileNameToScanNameOrNull(encodedFileName: String): String? {
         val utf8Bytes = ByteArrayOutputStream()
         var characterIndex = 0

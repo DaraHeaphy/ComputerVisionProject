@@ -9,6 +9,7 @@ import com.scantoar.shared.VerifiedPair
  * keyframes in capture order, because neighbouring views overlap most.
  */
 class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParameters()) : FrontEnd {
+    /** Returns the verified pairs for the back end. See [matchKeyframesWithStatistics] for details. */
     override fun match(keyframes: List<Keyframe>): List<VerifiedPair> =
         matchKeyframesWithStatistics(keyframes).verifiedPairs
 
@@ -43,6 +44,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         }
     }
 
+    /** Matches and verifies every neighbouring pair, reporting progress after each one. */
     private fun matchAndVerifyNeighbouringKeyframePairs(
         keyframesInCaptureOrder: List<Keyframe>,
         detectedKeypointsPerKeyframe: List<DetectedKeypoints>,
@@ -60,6 +62,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         }
     }
 
+    /** All index pairs (a, b) with a < b <= a + [FrontEndParameters.laterKeyframesToMatchEachKeyframeWith]. */
     private fun listNeighbouringKeyframeIndexPairs(keyframeCount: Int): List<Pair<Int, Int>> =
         (0 until keyframeCount).flatMap { indexOfKeyframeA ->
             val indexOfLastNeighbour =
@@ -83,6 +86,10 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         return trackBuilder.assignTrackIdsToConsistentTracks()
     }
 
+    /**
+     * Builds the back end's pairs from matches in consistent tracks and drops pairs left with fewer than
+     * [FrontEndParameters.minimumVerifiedMatchesToAcceptPair] matches. Statistics are collected for every pair, accepted or not.
+     */
     private fun buildResultKeepingOnlyMatchesInConsistentTracks(
         verifiedKeyframePairs: List<VerifiedKeyframePair>,
         trackIdByObservation: Map<KeypointObservation, Int>,
@@ -103,6 +110,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         return FrontEndResultWithStatistics(verifiedPairsForBackEnd, statisticsPerKeyframePair, consistentTrackCount)
     }
 
+    /** Converts one verified pair into a [VerifiedPair], keeping only matches whose track survived and tagging each with its track id. */
     private fun keepOnlyMatchesInConsistentTracks(
         verifiedKeyframePair: VerifiedKeyframePair,
         trackIdByObservation: Map<KeypointObservation, Int>,
@@ -130,6 +138,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         )
     }
 
+    /** Records how many matches one pair kept at each stage. */
     private fun collectPairStatistics(
         verifiedKeyframePair: VerifiedKeyframePair,
         pairKeptInConsistentTracks: VerifiedPair,

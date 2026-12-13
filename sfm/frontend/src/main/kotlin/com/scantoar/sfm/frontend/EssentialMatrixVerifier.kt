@@ -78,6 +78,7 @@ internal class EssentialMatrixVerifier(private val parameters: FrontEndParameter
         inlierFlagPerMatch
     }
 
+    /** The mean of both cameras' fx and fy, used to turn the pixel RANSAC threshold into normalised units. */
     private fun averageFocalLengthOfBothCameras(
         cameraIntrinsicsOfImageA: Intrinsics,
         cameraIntrinsicsOfImageB: Intrinsics,
@@ -87,6 +88,7 @@ internal class EssentialMatrixVerifier(private val parameters: FrontEndParameter
         return sumOfFocalLengths / 4.0
     }
 
+    /** Removes the intrinsics from a keypoint's pixel: x = (column - cx) / fx, y = (row - cy) / fy. */
     private fun convertPixelToNormalisedCameraPoint(
         detectedKeypoints: DetectedKeypoints,
         keypointIndex: Int,

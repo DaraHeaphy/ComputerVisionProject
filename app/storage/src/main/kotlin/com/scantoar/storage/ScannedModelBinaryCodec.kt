@@ -28,6 +28,7 @@ internal object ScannedModelBinaryCodec {
     private const val HAS_NORMALS_FLAG = 2
     private const val HAS_RECONSTRUCTION_REPORT_FLAG = 4
 
+    /** Validates the model and encodes the scan in the layout above, ending with a CRC32 checksum. */
     fun encodeSavedScanToBytes(savedScan: SavedScan): ByteArray {
         ScannedModelContractValidator.validateModelAgainstContract(savedScan.model)
         val contentByteCount = countEncodedBytesBeforeChecksum(savedScan)
@@ -42,6 +43,7 @@ internal object ScannedModelBinaryCodec {
         return fileBuffer.array()
     }
 
+    /** The exact encoded size of the header, arrays and optional report, so the buffer is allocated once. */
     private fun countEncodedBytesBeforeChecksum(savedScan: SavedScan): Int {
         val model = savedScan.model
         val floatCount = model.vertices.size + model.colors.size + (model.normals?.size ?: 0)
@@ -50,6 +52,7 @@ internal object ScannedModelBinaryCodec {
         return HEADER_BYTE_COUNT + Float.SIZE_BYTES * floatCount + Int.SIZE_BYTES * triangleIndexCount + reportByteCount
     }
 
+    /** Writes the signature, version, optional-section flags, creation time and counts. */
     private fun writeFileHeader(fileBuffer: ByteBuffer, savedScan: SavedScan) {
         var optionalSectionFlags = 0
         if (savedScan.model.indices != null) optionalSectionFlags = optionalSectionFlags or HAS_TRIANGLE_INDICES_FLAG
@@ -65,6 +68,7 @@ internal object ScannedModelBinaryCodec {
         fileBuffer.putInt(savedScan.model.indices?.size ?: 0)
     }
 
+    /** Writes vertices, colours, then the optional normals, triangle indices and report. */
     private fun writeModelAndReport(fileBuffer: ByteBuffer, savedScan: SavedScan) {
         val model = savedScan.model
         putFloatsInBulk(fileBuffer, model.vertices)
@@ -92,6 +96,7 @@ internal object ScannedModelBinaryCodec {
         }
     }
 
+    /** The decoded header fields. */
     private class SavedScanFileHeader(
         val createdAtEpochMilliseconds: Long,
         val vertexCount: Int,
@@ -101,6 +106,7 @@ internal object ScannedModelBinaryCodec {
         val hasReconstructionReport: Boolean,
     )
 
+    /** Checks the size, the "S2AR" signature and the CRC32, and returns how many bytes precede the checksum. */
     private fun verifySignatureAndChecksumThenReturnContentLength(fileBytes: ByteArray): Int {
         if (fileBytes.size < HEADER_BYTE_COUNT + CHECKSUM_BYTE_COUNT) {
             throw ModelFileFormatException("File too short (${fileBytes.size} bytes)")
@@ -118,6 +124,7 @@ internal object ScannedModelBinaryCodec {
         return bytesBeforeChecksum
     }
 
+    /** Reads the header and rejects unknown versions and out-of-range counts. */
     private fun readAndValidateFileHeader(fileReader: ByteBuffer): SavedScanFileHeader {
         fileReader.position(fileReader.position() + FILE_SIGNATURE_BYTES.size)
         val fileFormatVersion = fileReader.short.toInt() and 0xFFFF
@@ -145,6 +152,7 @@ internal object ScannedModelBinaryCodec {
         return fileHeader
     }
 
+    /** Reads the arrays and report named by the header and validates the resulting model. */
     private fun readModelAndReportAfterHeader(fileReader: ByteBuffer, fileHeader: SavedScanFileHeader): SavedScan {
         val floatsPerVertexAttribute = 3 * fileHeader.vertexCount
         val vertices = getFloatsInBulk(fileReader, floatsPerVertexAttribute)
@@ -160,18 +168,22 @@ internal object ScannedModelBinaryCodec {
         return SavedScan(model, reconstructionReport, fileHeader.createdAtEpochMilliseconds)
     }
 
-    // Bulk copies through a typed view are far faster than one call per value; the view does not move the
-    // parent buffer's position, so it is advanced by hand.
+    /**
+     * Writes floats through a typed view. Bulk copies are far faster than one call per value; the view does not move
+     * the parent buffer's position, so it is advanced by hand.
+     */
     private fun putFloatsInBulk(fileBuffer: ByteBuffer, floatValues: FloatArray) {
         fileBuffer.asFloatBuffer().put(floatValues)
         fileBuffer.position(fileBuffer.position() + floatValues.size * Float.SIZE_BYTES)
     }
 
+    /** Writes ints through a typed view and advances the buffer by hand, like [putFloatsInBulk]. */
     private fun putIntsInBulk(fileBuffer: ByteBuffer, intValues: IntArray) {
         fileBuffer.asIntBuffer().put(intValues)
         fileBuffer.position(fileBuffer.position() + intValues.size * Int.SIZE_BYTES)
     }
 
+    /** Reads [floatCount] floats through a typed view; throws BufferUnderflowException if the file is too short. */
     private fun getFloatsInBulk(fileReader: ByteBuffer, floatCount: Int): FloatArray {
         if (fileReader.remaining() < floatCount.toLong() * Float.SIZE_BYTES) throw BufferUnderflowException()
         val floatValues = FloatArray(floatCount)
@@ -180,6 +192,7 @@ internal object ScannedModelBinaryCodec {
         return floatValues
     }
 
+    /** Reads [intCount] ints through a typed view; throws BufferUnderflowException if the file is too short. */
     private fun getIntsInBulk(fileReader: ByteBuffer, intCount: Int): IntArray {
         if (fileReader.remaining() < intCount.toLong() * Int.SIZE_BYTES) throw BufferUnderflowException()
         val intValues = IntArray(intCount)
@@ -188,7 +201,7 @@ internal object ScannedModelBinaryCodec {
         return intValues
     }
 
-    // A float cannot hold null, so a missing alignment error is stored as NaN.
+    /** Writes the report's fields. A float cannot hold null, so a missing alignment error is stored as NaN. */
     private fun writeReconstructionReport(fileBuffer: ByteBuffer, reconstructionReport: ReconstructionReport) {
         fileBuffer.put(reconstructionReport.poseSource.ordinal.toByte())
         fileBuffer.putInt(reconstructionReport.registeredKeyframes)
@@ -199,6 +212,7 @@ internal object ScannedModelBinaryCodec {
         fileBuffer.putLong(reconstructionReport.processingMs)
     }
 
+    /** Reads the report, turning a stored NaN alignment error back into null. */
     private fun readReconstructionReport(fileReader: ByteBuffer): ReconstructionReport {
         val poseSourceOrdinal = fileReader.get().toInt() and 0xFF
         val poseSource = PoseSource.entries.getOrNull(poseSourceOrdinal)
