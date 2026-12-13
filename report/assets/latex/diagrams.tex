@@ -3,6 +3,9 @@
   box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=9mm, inner sep=4pt},
   team/.style={box, fill=blue!8},
   arcore/.style={box, fill=orange!18},
+  vision/.style={box, fill=green!18, very thick},
+  android/.style={box, fill=gray!12},
+  mixed/.style={box, fill=green!18, dashed},
   data/.style={box, fill=gray!12, rounded corners=0pt},
   choice/.style={draw, diamond, aspect=2.4, align=center, font=\footnotesize, inner sep=1pt, fill=yellow!18},
   flow/.style={-{Stealth[length=2mm]}, thick},
@@ -63,21 +66,21 @@
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[node distance=10mm and 12mm]
-  \node[team, text width=46mm] (session) {\texttt{app/session}\\ ARCore session, screens, GL loop};
-  \node[team, below left=of session, text width=32mm] (capture) {\texttt{capture}\\ keyframes, raw depth, fixtures};
-  \node[team, below=of session, text width=34mm] (fusion) {\texttt{fusion}\\ \texttt{SfmReconstructor}, assembly, depth, mesh};
-  \node[team, below right=of session, text width=32mm] (front) {\texttt{sfm/frontend}\\ ORB or SIFT, matching, tracks};
-  \node[team, left=of capture, text width=28mm] (render) {\texttt{app/render}\\ points, mesh, box};
-  \node[team, right=of front, text width=28mm] (storage) {\texttt{app/storage}\\ saved scans};
-  \node[team, below=of fusion, text width=34mm] (back) {\texttt{sfm/backend}\\ poses, triangulation, alignment};
-  \node[data, below=of back, text width=62mm] (shared) {\texttt{shared}: \texttt{Keyframe}, \texttt{VerifiedPair}, \texttt{ScanVolume},\\ \texttt{ScannedModel}, \texttt{FrontEnd}, \texttt{Reconstructor}};
+  \node[android, text width=46mm] (session) {\texttt{app/session}\\ ARCore session, screens, GL loop};
+  \node[mixed, below left=of session, text width=32mm] (capture) {\texttt{capture}\\ keyframes, raw depth, fixtures};
+  \node[vision, below=of session, text width=34mm] (fusion) {\texttt{fusion}\\ \texttt{SfmReconstructor}, assembly, depth, mesh};
+  \node[vision, below right=of session, text width=32mm] (front) {\texttt{sfm/frontend}\\ ORB or SIFT, matching, tracks};
+  \node[android, left=of capture, text width=28mm] (render) {\texttt{app/render}\\ points, mesh, box};
+  \node[android, right=of front, text width=28mm] (storage) {\texttt{app/storage}\\ saved scans};
+  \node[vision, below=of fusion, text width=34mm] (back) {\texttt{sfm/backend}\\ poses, triangulation, alignment};
+  \node[box, below=of back, text width=62mm] (shared) {\texttt{shared}: \texttt{Keyframe}, \texttt{VerifiedPair}, \texttt{ScanVolume},\\ \texttt{ScannedModel}, \texttt{FrontEnd}, \texttt{Reconstructor}};
   \draw[flow] (session)--(capture); \draw[flow] (session)--(fusion); \draw[flow] (session)--(front);
   \draw[flow] (session.west)-|(render); \draw[flow] (session.east)-|(storage);
   \draw[flow] (fusion)--(back); \draw[flow] (back)--(shared);
   \draw[flow] (capture)|-([yshift=1mm]shared.west); \draw[flow] (front)|-([yshift=1mm]shared.east);
   \draw[flow] (render)|-([yshift=-2mm]shared.west); \draw[flow] (storage)|-([yshift=-2mm]shared.east);
 \end{tikzpicture}}
-\caption{Source modules and their dependencies. An arrow points from a module to the one it uses. \texttt{fusion} reaches the front end only through the \texttt{FrontEnd} interface, so the back end can be tested without images.}
+\caption{Source modules and their dependencies. Green with a thick border: computer vision. Green with a dashed border: keyframe selection plus ARCore input. Grey: the Android app. White: shared data types. An arrow points from a module to the one it uses. \texttt{fusion} reaches the front end only through the \texttt{FrontEnd} interface, so the back end can be tested without images.}
 \label{fig:modules}
 \end{figure}
 

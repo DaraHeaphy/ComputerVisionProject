@@ -26,11 +26,11 @@
 University of Limerick}
 \and
 \IEEEauthorblockN{Daniel Moody}
-\IEEEauthorblockA{\textit{Student ID \todo{ID}} \\
+\IEEEauthorblockA{\textit{Student ID 23370157} \\
 University of Limerick}
 \and
-\IEEEauthorblockN{Nanda \todo{surname}}
-\IEEEauthorblockA{\textit{Student ID \todo{ID}} \\
+\IEEEauthorblockN{Nanda Vinayakrishnan}
+\IEEEauthorblockA{\textit{Student ID 23070854} \\
 University of Limerick}
 }
 
@@ -142,11 +142,19 @@ also uses the motion sensors.
 The app is written in Kotlin and uses OpenCV for the numerical solvers (ORB,
 the essential matrix, PnP). The logic around them, the triangulation, the alignment and the depth
 fusion are ours. Fig.~\ref{fig:pipeline} shows the pipeline and
-Fig.~\ref{fig:modules} the modules, which are named after its stages. The SfM
-and fusion modules don't depend on Android, so we could test them on a laptop
-while only one of us had an ARCore phone.
+Fig.~\ref{fig:modules} the modules, which are named after its stages.
 
-\subsection{Capture}
+\textbf{Where the computer vision is.} The computer vision code is in
+\texttt{sfm/frontend}, \texttt{sfm/backend} and \texttt{fusion}, and starts at
+\texttt{execute()} in \texttt{SfmReconstructor.kt}. These modules don't depend on
+Android, so we could test them on a laptop while only one of us had an ARCore
+phone. Everything under \texttt{app/} is the Android app around them: screens,
+drawing and storage. \texttt{capture} is in between, since it holds our keyframe
+rule but also reads images and depth from ARCore. The headings below name the
+folder each part is in, and the repository's README links every pipeline step to
+its file.
+
+\subsection{Capture (\texttt{capture})}
 The user taps the base of the object to place a scan box, which later decides
 what is kept. A frame becomes a keyframe when the camera has moved 5\,cm or
 turned $10^\circ$ since the last one, up to 128. A keyframe holds the
@@ -155,7 +163,7 @@ it, a raw depth image. ARCore uses OpenGL camera axes and OpenCV doesn't, so we
 convert once at capture and nowhere else. We measure motion relative to the box's
 anchor because ARCore can shift its world origin during a scan.
 
-\subsection{Matching and tracks}
+\subsection{Matching and tracks (\texttt{sfm/frontend})}
 We chose ORB because it is cheap, with up to 10\,000 features per image in the
 app. Each keyframe is matched with the next three by brute force (ratio 0.75),
 since neighbouring views overlap most and matching all pairs of 128 keyframes
@@ -164,7 +172,7 @@ within 1\,px, and a pair needs 30 inliers. Union-find joins the pairwise matches
 into tracks. A track with two different keypoints in one image can't be a single
 point, so we drop all of it.
 
-\subsection{Camera poses}
+\subsection{Camera poses (\texttt{sfm/backend})}
 We start from the pair with the most inliers among those whose median match
 moved more than 20\,px, because a pair with no parallax has many matches but
 useless depth. Every new point must be in front of its cameras, reproject within
@@ -183,7 +191,7 @@ each pose with the points fixed, then triangulate every point again with the
 poses fixed. It needs no extra solver library on the phone, and
 Table~\ref{tab:refine} shows what it buys.
 
-\subsection{Metric alignment and fallback}
+\subsection{Metric alignment and fallback (\texttt{sfm/backend})}
 Umeyama's fit moves our poses and points into ARCore's world. The remaining RMSE
 tells us how well the two paths agree. If initialisation fails, fewer than 60\%
 of keyframes register, or the RMSE is over 3\,cm, we discard our poses and
@@ -191,7 +199,7 @@ triangulate the same tracks with ARCore's (Fig.~\ref{fig:decision}). The matches
 and points are then still ours but the poses are not, so every result records
 its pose source and the app shows it.
 
-\subsection{Model}
+\subsection{Model (\texttt{fusion})}
 Points are cropped to the scan box and take the colour of the first keyframe
 that saw them. The sparse cloud is too thin to look like an object, so we add
 ARCore's raw depth, which comes with a confidence per pixel~\cite{arcoredepth}.
