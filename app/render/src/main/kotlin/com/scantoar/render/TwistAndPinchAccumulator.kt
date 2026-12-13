@@ -20,6 +20,10 @@ internal class TwistAndPinchAccumulator {
     private var accumulatedPinchScaleFactor = 1f
     private var angleBetweenTwoFingersAtLastEventRadians: Float? = null
 
+    /**
+     * Multiplies one pinch step into the scale, clamped to [MINIMUM_UNIFORM_SCALE_FACTOR]..[MAXIMUM_UNIFORM_SCALE_FACTOR].
+     * The visible scale snaps to exactly 1 (the measured size) when within [SNAP_TO_MEASURED_SIZE_TOLERANCE] of it.
+     */
     fun applyPinchScaleFactorSnappingToMeasuredSize(pinchScaleFactorSinceLastEvent: Float) {
         accumulatedPinchScaleFactor = (accumulatedPinchScaleFactor * pinchScaleFactorSinceLastEvent).coerceIn(
             MINIMUM_UNIFORM_SCALE_FACTOR, MAXIMUM_UNIFORM_SCALE_FACTOR,
@@ -28,10 +32,15 @@ internal class TwistAndPinchAccumulator {
         uniformScaleFactor = if (isCloseToMeasuredSize) 1f else accumulatedPinchScaleFactor
     }
 
+    /** Starts a twist from the current screen angle of the line between the two fingers. */
     fun startTwistAtAngleBetweenFingers(angleBetweenTwoFingersRadians: Float) {
         angleBetweenTwoFingersAtLastEventRadians = angleBetweenTwoFingersRadians
     }
 
+    /**
+     * Turns the model by how much the finger angle changed since the last event.
+     * The step is wrapped into (-pi, pi] and negated, because screen y points down.
+     */
     fun continueTwistToAngleBetweenFingers(angleBetweenTwoFingersNowRadians: Float) {
         val angleBetweenTwoFingersBeforeRadians = angleBetweenTwoFingersAtLastEventRadians
         angleBetweenTwoFingersAtLastEventRadians = angleBetweenTwoFingersNowRadians
@@ -46,10 +55,12 @@ internal class TwistAndPinchAccumulator {
         yawRotationAboutVerticalAxisRadians -= twistStepRadians
     }
 
+    /** Ends the twist, so the next one starts fresh. */
     fun endTwist() {
         angleBetweenTwoFingersAtLastEventRadians = null
     }
 
+    /** Restores scale 1 and no rotation. */
     fun resetToMeasuredSizeAndOriginalRotation() {
         yawRotationAboutVerticalAxisRadians = 0f
         accumulatedPinchScaleFactor = 1f

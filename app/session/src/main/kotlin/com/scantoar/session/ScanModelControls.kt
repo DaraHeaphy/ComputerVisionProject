@@ -23,6 +23,13 @@ import java.util.Date
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
+/**
+ * The review panel after a scan: runs reconstruction, shows the model in its different views, and saves,
+ * loads and places models. Slow work runs on one worker thread; UI updates run on the main thread.
+ *
+ * @param showReview hands the renderer what to draw, or null to return to scanning.
+ * @param onControlsChanged called when the activity should refresh which controls are enabled.
+ */
 internal class ScanModelControls(
     private val activity: Activity,
     private val showReview: (ScanReviewDisplay?) -> Unit,
@@ -77,15 +84,20 @@ internal class ScanModelControls(
 
     private var displayedScan: SavedScan? = null
     private var selectedView = ScanReviewView.POINTS
+    /** True while the model is anchored in the AR scene rather than shown in the off-camera preview. */
     var isPlacingModel = false
         private set
     private var displayedScanIsSaved = false
     private var closed = false
+    /** True while reconstruction, saving or loading is running. */
     var isBusy = false
         private set
+    /** True while a model is under review. */
     val isShowingModel: Boolean get() = displayedScan != null
+    /** True if the reviewed model was reconstructed but not saved yet. */
     val hasUnsavedModel: Boolean get() = isShowingModel && !displayedScanIsSaved
 
+    /** Adds the status text, progress bar, view selector and model buttons to [statusPanel]. */
     fun attachTo(statusPanel: LinearLayout) {
         statusPanel.addView(modelStatus)
         statusPanel.addView(workingProgress)
@@ -100,6 +112,7 @@ internal class ScanModelControls(
         })
     }
 
+    /** Shows and enables the controls that fit the current model, view and busy state. */
     fun updateButtons() {
         val availableViews = displayedScan?.availableReviewViews().orEmpty()
         viewSelector.visibility = if (availableViews.size > 1) View.VISIBLE else View.GONE
@@ -125,6 +138,10 @@ internal class ScanModelControls(
         workingProgress.visibility = if (isBusy) View.VISIBLE else View.GONE
     }
 
+    /**
+     * Reconstructs a model from [completedScan] on the worker thread with the OpenCV front end and the SfM reconstructor,
+     * showing progress, then displays the result unsaved. Does nothing but show a message if OpenCV is not loaded.
+     */
     fun reconstruct(completedScan: CapturedScan, isOpenCvReady: Boolean) {
         if (!isOpenCvReady) {
             showStatus(activity.getString(R.string.model_requires_opencv))
@@ -155,15 +172,18 @@ internal class ScanModelControls(
         }
     }
 
+    /** Hides the status text. */
     fun clearStatusForNewScan() {
         modelStatus.visibility = View.GONE
     }
 
+    /** Stops the worker thread and ignores any results still arriving. Call from onDestroy. */
     fun close() {
         closed = true
         modelWorker.shutdownNow()
     }
 
+    /** Shows the reconstruction stage on the UI thread, with a percentage for stages that report one. */
     private fun postReconstructionProgress(stage: String, fraction: Float) {
         val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
         val message = when (stage) {
@@ -183,6 +203,7 @@ internal class ScanModelControls(
         }
     }
 
+    /** Asks for a name (defaulting to the scan date) and saves the model under it. */
     private fun askForScanName() {
         val scanToSave = displayedScan ?: return
         val defaultName = formatScanDate(scanToSave)
@@ -220,6 +241,7 @@ internal class ScanModelControls(
             }.show()
     }
 
+    /** Saves the model on the worker thread, adding " (2)", " (3)", ... if the name is already taken. */
     private fun saveDisplayedModel(scanToSave: SavedScan, requestedName: String) {
         runModelTask(R.string.saving_model, R.string.model_save_failed, {
             val existingNames = savedScanStore.listSavedScansNewestFirst().map { it.scanName }.toSet()
@@ -233,6 +255,7 @@ internal class ScanModelControls(
         }
     }
 
+    /** Loads the saved scan called [scanName] on the worker thread and shows it. */
     fun loadSavedModel(scanName: String) {
         runModelTask(R.string.loading_models, R.string.model_load_failed, {
             savedScanStore.loadScan(scanName)
@@ -241,6 +264,7 @@ internal class ScanModelControls(
         }
     }
 
+    /** Shows [savedScan] for review, starting in its most complete view when it is a different scan. */
     private fun displayScan(savedScan: SavedScan, savedName: String?) {
         if (displayedScan !== savedScan) {
             selectedView = savedScan.availableReviewViews().last()
@@ -254,9 +278,11 @@ internal class ScanModelControls(
         showStatus(reviewTitle)
     }
 
+    /** The scan's creation time as a short local date and time. */
     private fun formatScanDate(scan: SavedScan): String =
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(scan.createdAtEpochMilliseconds))
 
+    /** Tells the renderer what to draw for the selected view. */
     private fun updateReviewDisplay() {
         val scan = displayedScan ?: return
         showReview(
@@ -269,6 +295,7 @@ internal class ScanModelControls(
         )
     }
 
+    /** Shows point, depth-point and triangle counts and the reconstruction report in a dialog. */
     private fun showScanDetails() {
         val scan = displayedScan ?: return
         val pointCount = scan.model.vertices.size / 3
@@ -300,6 +327,7 @@ internal class ScanModelControls(
             .show()
     }
 
+    /** Returns to scanning, asking first if the model is unsaved. */
     private fun returnToScan() {
         if (hasUnsavedModel) {
             AlertDialog.Builder(activity).setTitle(R.string.discard_scan_title)
@@ -312,6 +340,7 @@ internal class ScanModelControls(
         }
     }
 
+    /** Clears the reviewed model and shows the scanner again. */
     private fun closeReview() {
         displayedScan = null
         displayedScanIsSaved = false
@@ -321,6 +350,10 @@ internal class ScanModelControls(
         onControlsChanged()
     }
 
+    /**
+     * Runs [work] on the worker thread while showing [progressMessage], then calls [onSuccess] on the UI thread,
+     * or logs the error and shows [failureMessage]. Ignored while another task is running or after [close].
+     */
     private fun <Output> runModelTask(
         progressMessage: Int,
         failureMessage: Int,
@@ -352,6 +385,7 @@ internal class ScanModelControls(
         }
     }
 
+    /** Shows [message] in the status line. */
     private fun showStatus(message: String) {
         modelStatus.text = message
         modelStatus.visibility = View.VISIBLE

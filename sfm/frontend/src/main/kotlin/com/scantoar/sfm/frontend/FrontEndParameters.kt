@@ -1,5 +1,17 @@
 package com.scantoar.sfm.frontend
 
+/**
+ * Tuning parameters for the front end. Invalid values are rejected when the object is created.
+ *
+ * @property featureDetector which keypoint detector and descriptor to use.
+ * @property maximumKeypointsPerImage the most keypoints kept per keyframe, strongest first.
+ * @property loweRatioTestThreshold a match is kept only if its distance is below this fraction of the runner-up's.
+ * @property laterKeyframesToMatchEachKeyframeWith how many following keyframes, in capture order, each keyframe is matched with.
+ * @property ransacMaximumEpipolarErrorPixels the essential-matrix RANSAC inlier threshold, in pixels.
+ * @property ransacConfidence the essential-matrix RANSAC confidence, in (0, 1).
+ * @property ransacMaximumIterations the essential-matrix RANSAC iteration cap.
+ * @property minimumVerifiedMatchesToAcceptPair pairs with fewer surviving matches are dropped; at least 5, the five-point minimum.
+ */
 data class FrontEndParameters(
     val featureDetector: FeatureDetectorType = FeatureDetectorType.ORB,
     val maximumKeypointsPerImage: Int = 2000,

@@ -6,11 +6,13 @@ import org.opencv.core.Mat
 internal class NativeMatsToRelease {
     private val matsToRelease = ArrayList<Mat>()
 
+    /** Registers [mat] to be released by [releaseAll] and returns it, so it can wrap a Mat where it is created. */
     fun <MatType : Mat> releaseLater(mat: MatType): MatType {
         matsToRelease += mat
         return mat
     }
 
+    /** Releases every registered Mat. */
     fun releaseAll() = matsToRelease.forEach { mat -> mat.release() }
 }
 

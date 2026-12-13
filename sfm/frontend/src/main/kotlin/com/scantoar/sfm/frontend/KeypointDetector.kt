@@ -19,8 +19,10 @@ internal class DetectedKeypoints(
 ) {
     val keypointCount: Int get() = keypointPixelCoordinates.size / 2
 
+    /** The x (column) pixel coordinate of keypoint [keypointIndex]. */
     fun pixelColumnOfKeypoint(keypointIndex: Int): Float = keypointPixelCoordinates[2 * keypointIndex]
 
+    /** The y (row) pixel coordinate of keypoint [keypointIndex]. */
     fun pixelRowOfKeypoint(keypointIndex: Int): Float = keypointPixelCoordinates[2 * keypointIndex + 1]
 
     /** Flat column, row, column, row ... coordinates of the given keypoints, in the order given. */
@@ -33,6 +35,7 @@ internal class DetectedKeypoints(
         return pixelCoordinates
     }
 
+    /** Frees the descriptor Mat's native memory. The keypoints must not be matched afterwards. */
     fun releaseNativeDescriptorMemory() = descriptors.release()
 }
 
@@ -53,6 +56,7 @@ internal class KeypointDetector(parameters: FrontEndParameters = FrontEndParamet
             DetectedKeypoints(keyframe.id, keypointPixelCoordinates, descriptors, detectorType)
         }
 
+    /** Copies the keypoint positions out of OpenCV's MatOfKeyPoint into a flat column, row array. */
     private fun convertKeypointsToFlatPixelCoordinates(detectedKeypointsMat: MatOfKeyPoint): FloatArray {
         val detectedKeypoints = detectedKeypointsMat.toArray()
         val keypointPixelCoordinates = FloatArray(detectedKeypoints.size * 2)

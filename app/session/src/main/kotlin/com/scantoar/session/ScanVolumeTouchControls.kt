@@ -7,6 +7,12 @@ import android.view.ViewConfiguration
 import com.scantoar.render.TwistAndPinchAccumulator
 import kotlin.math.atan2
 
+/**
+ * Turns touches on the camera preview into scan-box gestures: tap to place, long-press and drag to move,
+ * two-finger twist to rotate, and one-finger scroll (used to orbit the review preview).
+ *
+ * @param onHold called on a long press; return true to start dragging from that point.
+ */
 internal class ScanVolumeTouchControls(
     cameraPreview: View,
     onTap: (ScanVolumeScreenPoint) -> Unit,
@@ -69,6 +75,7 @@ internal class ScanVolumeTouchControls(
         }
     }
 
+    /** Tracks the angle between two fingers and reports each change as a yaw step. */
     private fun handleTwist(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
@@ -84,13 +91,16 @@ internal class ScanVolumeTouchControls(
         }
     }
 
+    /** The screen angle of the line from the first finger to the second. */
     private fun fingerAngle(event: MotionEvent): Float =
         atan2(event.getY(1) - event.getY(0), event.getX(1) - event.getX(0))
 
+    /** Ends any drag in progress without moving the box. */
     fun cancelActiveDrag() {
         if (dragStartPoint != null) finishDrag(releasePoint = null)
     }
 
+    /** Follows the finger during a drag once it moves beyond the touch slop, and ends the drag on release or cancel. */
     private fun handleDragTouch(event: MotionEvent, startPoint: ScanVolumeScreenPoint) {
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -107,11 +117,13 @@ internal class ScanVolumeTouchControls(
         }
     }
 
+    /** Ends the drag and reports the release point, or null if the box should stay where it was. */
     private fun finishDrag(releasePoint: ScanVolumeScreenPoint?) {
         dragStartPoint = null
         hasMovedPastTouchSlop = false
         onDragEnd(releasePoint)
     }
 
+    /** The touch position of [event] as a screen point. */
     private fun screenPointFrom(event: MotionEvent) = ScanVolumeScreenPoint(event.x, event.y)
 }

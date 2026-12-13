@@ -7,6 +7,7 @@ import com.google.ar.core.Frame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** Draws ARCore's live camera image as a full-screen background from an external OES texture. */
 internal class CameraBackgroundRenderer {
     private val fullScreenQuadClipSpaceCoordinates = ByteBuffer.allocateDirect(QUAD_COORDINATE_BUFFER_SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
@@ -25,9 +26,11 @@ internal class CameraBackgroundRenderer {
     private var cameraImageSamplerUniformLocation = 0
     private var hasTransformedCameraTextureCoordinates = false
 
+    /** The GL texture ARCore streams the camera image into. */
     var cameraTextureId = 0
         private set
 
+    /** Creates the camera texture and shader. Call on the GL thread from onSurfaceCreated. */
     fun initialize() {
         cameraTextureId = createExternalCameraTexture()
         cameraBackgroundProgramId = linkGlShaderProgram(VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE)
@@ -37,11 +40,13 @@ internal class CameraBackgroundRenderer {
         hasTransformedCameraTextureCoordinates = false
     }
 
+    /** Draws the current camera image across the viewport. */
     fun draw(arCoreFrame: Frame) {
         ensureCameraTextureCoordinatesMatchDisplayGeometry(arCoreFrame)
         drawCameraTextureAcrossViewport()
     }
 
+    /** Creates an external OES texture with linear filtering and edge clamping. */
     private fun createExternalCameraTexture(): Int {
         val generatedExternalTextureIds = IntArray(1)
         GLES20.glGenTextures(1, generatedExternalTextureIds, 0)
@@ -54,6 +59,7 @@ internal class CameraBackgroundRenderer {
         return externalCameraTextureId
     }
 
+    /** Asks ARCore for texture coordinates that map the camera image onto the screen, after a rotation or resize. */
     private fun ensureCameraTextureCoordinatesMatchDisplayGeometry(arCoreFrame: Frame) {
         if (hasTransformedCameraTextureCoordinates && !arCoreFrame.hasDisplayGeometryChanged()) return
 
@@ -68,6 +74,7 @@ internal class CameraBackgroundRenderer {
         hasTransformedCameraTextureCoordinates = true
     }
 
+    /** Draws the full-screen quad sampling the camera texture. */
     private fun drawCameraTextureAcrossViewport() {
         GLES20.glUseProgram(cameraBackgroundProgramId)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + CAMERA_TEXTURE_UNIT_INDEX)

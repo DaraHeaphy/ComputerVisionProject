@@ -3,8 +3,13 @@ package com.scantoar.fusion
 import com.scantoar.shared.ReconstructionException
 import com.scantoar.shared.ScannedModel
 
-// the renderer trusts the model contract, so violations are caught here rather than on screen
+/** Checks a [ScannedModel] against the shared contract. The renderer trusts the contract, so violations are caught here rather than on screen. */
 object ModelValidator {
+    /**
+     * Validates array lengths, finiteness, colour range and triangle indices.
+     *
+     * @throws ReconstructionException describing the first violation found.
+     */
     fun requireValidModel(model: ScannedModel) {
         val vertices = model.vertices
         failIf(vertices.isEmpty()) { "Model is empty" }
@@ -23,6 +28,7 @@ object ModelValidator {
         }
     }
 
+    /** Throws a [ReconstructionException] with [message] when [condition] holds. */
     private inline fun failIf(condition: Boolean, message: () -> String) {
         if (condition) throw ReconstructionException(message())
     }

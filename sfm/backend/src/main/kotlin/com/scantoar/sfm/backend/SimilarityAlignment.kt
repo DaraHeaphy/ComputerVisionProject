@@ -6,20 +6,31 @@ import com.scantoar.sfm.backend.math.Svd
 import com.scantoar.sfm.backend.math.Vec3
 import kotlin.math.sqrt
 
-// target = scale * rotation * source + translation
+/** A 7-degree-of-freedom similarity transform: target = scale * rotation * source + translation. */
 class Similarity(val scale: Double, val rotation: Mat3, val translation: Vec3) {
+    /** Maps [point] from the source frame into the target frame. */
     fun transform(point: Vec3): Vec3 = rotation * point * scale + translation
 
-    // camera coordinates scale with the scene, so a camera keeps seeing the same pixels
+    /**
+     * Re-expresses a camera-from-source pose as a camera-from-target pose.
+     * The camera's translation is scaled with the scene, so the camera keeps seeing the same pixels.
+     */
     fun transformCameraPose(cameraFromSource: RigidTransform): RigidTransform {
         val newRotation = cameraFromSource.rotation * rotation.transpose()
         return RigidTransform(newRotation, cameraFromSource.translation * scale - newRotation * translation)
     }
 }
 
+/** Umeyama's (1991) closed-form least-squares fit of a similarity transform between two point sets. */
 object Umeyama {
 
-    // least-squares fit (umeyama 1991); null for fewer than three points or collinear points
+    /**
+     * Finds the similarity that best maps [source] onto [target] (matched by index) in the least-squares sense.
+     *
+     * The rotation comes from the SVD of the cross-covariance matrix, with a sign fix so it is never a reflection.
+     *
+     * @return the fit, or null for fewer than three points or collinear points, which leave the rotation about their line undetermined.
+     */
     fun fitSimilarity(source: List<Vec3>, target: List<Vec3>): Similarity? {
         require(source.size == target.size)
         if (source.size < 3) return null
@@ -41,14 +52,18 @@ object Umeyama {
         return Similarity(scale, rotation, targetCentroid - rotation * sourceCentroid * scale)
     }
 
+    /** The root-mean-square distance between each transformed source point and its target, in target units. */
     fun rootMeanSquareError(similarity: Similarity, source: List<Vec3>, target: List<Vec3>): Double =
         sqrt(source.indices.sumOf { (similarity.transform(source[it]) - target[it]).let { e -> e dot e } } / source.size)
 
+    /** The mean of [points]. */
     private fun centroid(points: List<Vec3>) = points.reduce(Vec3::plus) * (1.0 / points.size)
 
+    /** The mean squared distance of [points] from [centre]: the variance used to recover scale. */
     private fun meanSquaredDistance(points: List<Vec3>, centre: Vec3) =
         points.sumOf { (it - centre).let { d -> d dot d } } / points.size
 
+    /** The 3x3 cross-covariance of the centred target and source points, row-major. */
     private fun crossCovariance(source: List<Vec3>, sourceCentroid: Vec3, target: List<Vec3>, targetCentroid: Vec3): DoubleArray {
         val covariance = DoubleArray(9)
         for (i in source.indices) {

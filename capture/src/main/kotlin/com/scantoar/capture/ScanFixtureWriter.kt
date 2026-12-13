@@ -13,7 +13,15 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 
+/** Saves a captured scan to disk in the fixture format that FixtureIO reads (see fixtures/README.md). */
 internal object ScanFixtureWriter {
+    /**
+     * Writes the scan into a new uniquely named directory under [fixturesRoot].
+     * Files are written to a hidden staging directory first and then renamed, so readers only ever see complete scans.
+     *
+     * @return the published fixture directory.
+     * @throws IOException when the scan is invalid or a file cannot be written.
+     */
     fun writeScanFixture(fixturesRoot: File, scan: CapturedScan): File {
         validateScanMetadata(scan)
         if (!fixturesRoot.isDirectory && !fixturesRoot.mkdirs() && !fixturesRoot.isDirectory) {
@@ -39,6 +47,7 @@ internal object ScanFixtureWriter {
         }
     }
 
+    /** Checks that the scan has keyframes with unique ids and a valid volume pose and size. */
     private fun validateScanMetadata(scan: CapturedScan) {
         if (scan.keyframesInCaptureOrder.isEmpty()) throw IOException("A fixture needs at least one keyframe.")
         val uniqueKeyframeIds = scan.keyframesInCaptureOrder.map { keyframe -> keyframe.id }.toSet()
@@ -52,6 +61,7 @@ internal object ScanFixtureWriter {
         }
     }
 
+    /** Writes every keyframe's image files and then index.json. */
     private fun writeFixtureFiles(fixtureDirectory: File, scan: CapturedScan) {
         val keyframeIndex = JSONArray()
         for (keyframe in scan.keyframesInCaptureOrder) {
@@ -64,6 +74,7 @@ internal object ScanFixtureWriter {
         File(fixtureDirectory, INDEX_FILE_NAME).writeText(fixtureIndex.toString(2), Charsets.UTF_8)
     }
 
+    /** Writes one keyframe's gray and RGB planes (and depth, if any) and returns its index.json entry. */
     private fun writeKeyframeImageFilesAndBuildIndexEntry(fixtureDirectory: File, keyframe: Keyframe): JSONObject {
         val expectedImagePixelCount = imagePixelCount(keyframe.intrinsics)
         if (
@@ -94,6 +105,7 @@ internal object ScanFixtureWriter {
         return keyframeIndexEntry
     }
 
+    /** Writes depth as 16-bit little-endian millimetres and confidence as bytes, and returns the depth index entry. */
     private fun writeDepthImageFilesAndBuildIndexEntry(
         fixtureDirectory: File,
         keyframeId: Int,
@@ -121,15 +133,18 @@ internal object ScanFixtureWriter {
             .put("confidenceFile", confidenceFileName)
     }
 
+    /** Width times height, rejecting non-positive sizes. */
     private fun imagePixelCount(intrinsics: Intrinsics): Long {
         if (intrinsics.width <= 0 || intrinsics.height <= 0) throw IOException("Image dimensions must be positive.")
         return intrinsics.width.toLong() * intrinsics.height
     }
 
+    /** The scan volume as JSON. */
     private fun scanVolumeToJson(scanVolume: ScanVolume): JSONObject = JSONObject()
         .put("worldFromObject", floatArrayToJson(scanVolume.worldFromObject))
         .put("sizeMetres", floatArrayToJson(scanVolume.sizeMetres))
 
+    /** Camera intrinsics as JSON. */
     private fun intrinsicsToJson(intrinsics: Intrinsics): JSONObject = JSONObject()
         .put("fx", intrinsics.fx.toDouble())
         .put("fy", intrinsics.fy.toDouble())
@@ -138,6 +153,7 @@ internal object ScanFixtureWriter {
         .put("width", intrinsics.width)
         .put("height", intrinsics.height)
 
+    /** A float array as a JSON number array. */
     private fun floatArrayToJson(values: FloatArray): JSONArray = JSONArray().apply {
         for (value in values) put(value.toDouble())
     }

@@ -13,8 +13,10 @@ class ScannedModel(
     val normals: FloatArray? = null,
 )
 
+/** Where the final camera poses came from: SfM aligned to ARCore, or ARCore directly as a fallback. */
 enum class PoseSource { SFM, ARCORE }
 
+/** Summary statistics of a reconstruction, shown to the user after a scan. */
 data class ReconstructionReport(
     val poseSource: PoseSource,
     val registeredKeyframes: Int,
@@ -25,10 +27,13 @@ data class ReconstructionReport(
     val processingMs: Long,
 )
 
+/** The reconstructed model and its report. */
 class ReconstructionResult(val model: ScannedModel, val report: ReconstructionReport)
 
+/** Thrown when reconstruction cannot produce a valid, non-empty model. */
 class ReconstructionException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+/** Turns captured keyframes into a 3D model of what is inside the scan volume. */
 fun interface Reconstructor {
     /**
      * Blocking. Call from a worker thread. Progress fractions range from 0 to 1.

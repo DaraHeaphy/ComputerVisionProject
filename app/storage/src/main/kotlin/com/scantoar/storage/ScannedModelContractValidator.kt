@@ -2,6 +2,7 @@ package com.scantoar.storage
 
 import com.scantoar.shared.ScannedModel
 
+/** Checks a [ScannedModel] against the team's shared model contract before saving and after loading. */
 internal object ScannedModelContractValidator {
     /** The model rules from the team contract. Throws IllegalArgumentException naming the broken rule. */
     fun validateModelAgainstContract(model: ScannedModel) {

@@ -3,6 +3,7 @@ package com.scantoar.sfm.frontend
 import org.opencv.core.MatOfDMatch
 import org.opencv.features2d.BFMatcher
 
+/** A proposed correspondence between keypoint indices in image A and image B. */
 internal data class KeypointMatch(
     val keypointIndexInImageA: Int,
     val keypointIndexInImageB: Int,
@@ -10,11 +11,16 @@ internal data class KeypointMatch(
     val descriptorDistance: Float,
 )
 
+/** Matches descriptors by brute force, keeping only unambiguous matches (Lowe's ratio test) and at most one match per keypoint in image B. */
 internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParameters = FrontEndParameters()) {
     /** Compares descriptors with the distance that suits the configured detector (Hamming for ORB, L2 for SIFT). */
     private val bruteForceMatcher: BFMatcher =
         BFMatcher.create(parameters.featureDetector.descriptorDistanceNorm, false)
 
+    /**
+     * Returns matches that pass the ratio test, with each image-B keypoint used once (its closest match wins).
+     * Returns an empty list when either image has fewer than two keypoints.
+     */
     fun findOneToOneRatioTestMatches(
         keypointsInImageA: DetectedKeypoints,
         keypointsInImageB: DetectedKeypoints,
@@ -67,6 +73,7 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         return matchesPassingRatioTest
     }
 
+    /** Keeps, for each image-B keypoint, only the match with the smallest descriptor distance. */
     private fun keepOnlyClosestMatchPerKeypointInImageB(matches: List<KeypointMatch>): List<KeypointMatch> {
         val closestMatchByKeypointIndexInImageB = HashMap<Int, KeypointMatch>()
         for (match in matches) {
