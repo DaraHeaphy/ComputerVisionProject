@@ -3,6 +3,7 @@ package com.scantoar.storage
 import java.io.File
 import java.io.IOException
 
+/** A saved scan as shown in the library list: its name, file size and last-modified time. */
 data class SavedScanListing(val scanName: String, val fileSizeBytes: Long, val lastModifiedEpochMilliseconds: Long)
 
 /**
@@ -35,6 +36,7 @@ class SavedScanStore(private val savedScansDirectory: File) {
         return ScannedModelBinaryCodec.decodeSavedScanFromBytes(scanFile.readBytes())
     }
 
+    /** Lists every saved scan, most recently modified first. Files whose names cannot be decoded are skipped. */
     fun listSavedScansNewestFirst(): List<SavedScanListing> {
         val filesInDirectory = savedScansDirectory.listFiles() ?: return emptyList()
         return filesInDirectory.filter { file -> file.isFile && file.name.endsWith(SAVED_SCAN_FILE_EXTENSION) }
@@ -49,13 +51,17 @@ class SavedScanStore(private val savedScansDirectory: File) {
     /** Returns false when no scan had this name. */
     fun deleteScan(scanName: String): Boolean = findSavedScanFile(scanName).delete()
 
+    /** The file a scan with [scanName] is stored in, whether or not it exists. */
     private fun findSavedScanFile(scanName: String) = File(
         savedScansDirectory,
         ReversibleScanNameEncoding.convertScanNameToEncodedFileName(scanName) + SAVED_SCAN_FILE_EXTENSION,
     )
 
-    // On Android and Linux renameTo replaces the target in one atomic step. Windows refuses to rename onto an
-    // existing file, so there the old file is moved aside first and only deleted once the new one is in place.
+    /**
+     * Moves [newContentFile] onto [targetFile] so that at least one complete version always exists.
+     * On Android and Linux renameTo replaces the target in one atomic step. Windows refuses to rename onto an
+     * existing file, so there the old file is moved aside first and only deleted once the new one is in place.
+     */
     private fun replaceFileWithoutEverLosingBoth(newContentFile: File, targetFile: File) {
         if (newContentFile.renameTo(targetFile)) return
         val previousVersionFile = File(targetFile.path + PREVIOUS_VERSION_FILE_EXTENSION)

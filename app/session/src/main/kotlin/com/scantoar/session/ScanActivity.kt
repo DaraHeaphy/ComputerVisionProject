@@ -32,6 +32,13 @@ import com.scantoar.capture.KeyframeScanCapture
 import com.scantoar.capture.KeyframeScanProgress
 import org.opencv.android.OpenCVLoader
 
+/**
+ * The scanning screen: shows the AR camera, lets the user place and adjust the scan box, captures keyframes
+ * while they walk around the object, then reconstructs and reviews the model.
+ *
+ * Threading: ARCore and capture state live on the GL thread; UI state lives on the main thread. The two talk
+ * through queueEvent (UI to GL) and runOnUiThread (GL to UI), and GL-side values are only reported when they change.
+ */
 class ScanActivity : Activity() {
     private lateinit var arCoreSessionController: ArSessionController
     private lateinit var scanFixtureRecorder: ScanFixtureRecorder
@@ -126,6 +133,7 @@ class ScanActivity : Activity() {
         requestReturnHome()
     }
 
+    /** Goes back to the home screen, asking first if a scan, reconstruction or unsaved model would be lost. */
     private fun requestReturnHome() {
         val hasUnsavedWork = latestScanProgressFromGlThread?.isCapturing == true ||
             scanModelControls.isBusy || scanModelControls.hasUnsavedModel
@@ -175,6 +183,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Starts ARCore and the camera preview once the activity is resumed and camera permission is granted. */
     private fun resumeArCameraPreviewIfPermissionGranted() {
         if (!isScanActivityResumed || isCameraPreviewResumed) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -185,6 +194,7 @@ class ScanActivity : Activity() {
         if (resumeArCoreSessionOrShowStartupStatus()) resumeCameraPreviewRendering()
     }
 
+    /** Resumes the ARCore session, or shows why it cannot start; true once the session is running. */
     private fun resumeArCoreSessionOrShowStartupStatus(): Boolean {
         val isArCoreSessionRunning = try {
             arCoreSessionController.resume()
@@ -209,6 +219,7 @@ class ScanActivity : Activity() {
         return isArCoreSessionRunning
     }
 
+    /** Resets the GL-side state and starts rendering continuously. */
     private fun resumeCameraPreviewRendering() {
         showCameraStatusWithOpenCvWarningIfNeeded(R.string.starting_camera)
         cameraPreviewSurface.queueEvent {
@@ -223,6 +234,10 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.onResume()
     }
 
+    /**
+     * Stops rendering and pauses ARCore, clearing tracking state and any drag.
+     * The GL thread can still be inside Session.update() until the surface pauses, so the surface pauses first.
+     */
     private fun pauseCameraPreviewAndArCoreSession() {
         isCameraPreviewResumed = false
         isCameraTrackingReady = false
@@ -237,6 +252,7 @@ class ScanActivity : Activity() {
         arCoreSessionController.pause()
     }
 
+    /** Offers to ask for camera permission, or to open app settings if the user chose not to be asked again. */
     private fun showCameraPermissionRequestOrSettings() {
         val mustOpenSettingsToGrantCameraPermission = hasRequestedCameraPermission &&
             !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
@@ -254,6 +270,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Sends a tap to the GL thread to place the scan box, if placing is allowed right now. */
     private fun queueScanVolumePlacementTap(tap: ScanVolumeScreenPoint) {
         if (!isCameraPreviewResumed || !isCameraTrackingReady || isAwaitingScanCommandResult || isDraggingScanVolume) return
         if (latestScanProgressFromGlThread?.isCapturing == true || scanModelControls.isBusy) return
@@ -263,6 +280,7 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queuePlacementTap(tap) }
     }
 
+    /** Starts dragging the box from [holdPoint] if it can be moved; returns whether the drag started. */
     private fun queueScanVolumeDragStart(holdPoint: ScanVolumeScreenPoint): Boolean {
         if (!canMoveOrRotatePlacement()) return false
         isDraggingScanVolume = true
@@ -272,10 +290,12 @@ class ScanActivity : Activity() {
         return true
     }
 
+    /** Sends the finger position to the GL thread to update the drag preview. */
     private fun queueScanVolumeDragMove(pointer: ScanVolumeScreenPoint) {
         cameraPreviewSurface.queueEvent { scanVolumePlacement.queueDragMove(pointer) }
     }
 
+    /** Commits the drag at [releasePoint], or cancels it when the release point is null. */
     private fun queueScanVolumeDragEnd(releasePoint: ScanVolumeScreenPoint?) {
         if (releasePoint == null) {
             cameraPreviewSurface.queueEvent { scanVolumePlacement.cancelDrag() }
@@ -285,12 +305,14 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Marks the drag as finished and refreshes the controls. */
     private fun endScanVolumeDragOnUiThread() {
         if (!isDraggingScanVolume) return
         isDraggingScanVolume = false
         updateScanCaptureControls()
     }
 
+    /** Resizes the box on the GL thread unless a scan is running. */
     private fun queueScanVolumeResize(widthMetres: Float, heightMetres: Float, depthMetres: Float) {
         cameraPreviewSurface.queueEvent {
             if (!keyframeScanCapture.isCapturing) {
@@ -300,6 +322,7 @@ class ScanActivity : Activity() {
         cameraPreviewSurface.requestRender()
     }
 
+    /** Rotates the box on the GL thread by [deltaYawRadians] unless a scan is running. */
     private fun queueScanVolumeTwist(deltaYawRadians: Float) {
         if (!canMoveOrRotatePlacement()) return
         cameraPreviewSurface.queueEvent {
@@ -307,6 +330,10 @@ class ScanActivity : Activity() {
         }
     }
 
+    /**
+     * Per-frame work on the GL thread: reports tracking and surface changes, applies queued taps and drags,
+     * and captures a keyframe when a scan is running.
+     */
     private fun reportTrackingAndCaptureKeyframeOnGlThread(arCoreFrame: Frame) {
         val cameraTrackingState = arCoreFrame.camera.trackingState
         postCameraTrackingStatusIfChanged(cameraTrackingState)
@@ -324,6 +351,7 @@ class ScanActivity : Activity() {
         dispatchScanCaptureProgressFromGlThread(updatedScanCaptureProgress)
     }
 
+    /** Captures a keyframe relative to the box's current pose, or finishes the scan if the box's anchor stopped tracking. */
     private fun updateCaptureForPlacedScanVolume(
         arCoreFrame: Frame,
         anchorTrackingState: TrackingState?,
@@ -334,6 +362,7 @@ class ScanActivity : Activity() {
         return keyframeScanCapture.captureKeyframeIfCameraMoved(arCoreFrame, worldFromObjectPose)
     }
 
+    /** Places the box at a queued tap and tells the UI whether the tap hit a surface. */
     private fun placeScanVolumeAtPendingTap(arCoreFrame: Frame, cameraTrackingState: TrackingState) {
         val canPlaceScanVolume = cameraTrackingState == TrackingState.TRACKING && !keyframeScanCapture.isCapturing
         val didPlaceScanVolume = scanVolumePlacement.placePendingTapOnHorizontalSurface(arCoreFrame, canPlaceScanVolume)
@@ -345,6 +374,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Reports the box anchor's tracking state to the UI when it changes. */
     private fun postScanVolumeTrackingStatusIfChanged(anchorTrackingState: TrackingState?) {
         if (anchorTrackingState == lastAnchorTrackingStateReportedByGlThread) return
         lastAnchorTrackingStateReportedByGlThread = anchorTrackingState
@@ -355,6 +385,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Reports the camera's tracking state to the UI when it changes. */
     private fun postCameraTrackingStatusIfChanged(cameraTrackingState: TrackingState) {
         if (cameraTrackingState == lastCameraTrackingStateReportedByGlThread) return
         lastCameraTrackingStateReportedByGlThread = cameraTrackingState
@@ -372,6 +403,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Reports to the UI when a horizontal surface becomes available or is lost. */
     private fun postSurfaceAvailabilityIfChanged(frame: Frame, cameraTrackingState: TrackingState) {
         val hasTrackedSurface = horizontalSurfaceTracker.hasTrackedSurface(frame, cameraTrackingState)
         if (hasTrackedSurface == lastSurfaceAvailabilityReportedByGlThread) return
@@ -383,6 +415,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Starts a scan of the placed box, or finishes the running one, on the GL thread. */
     private fun queueStartOrFinishScan() {
         if (!isCameraPreviewResumed || isAwaitingScanCommandResult || isDraggingScanVolume) return
         if (scanFixtureSaveStatus == ScanFixtureSaveStatus.Saving || scanModelControls.isBusy ||
@@ -405,6 +438,10 @@ class ScanActivity : Activity() {
         }
     }
 
+    /**
+     * Hands capture progress to the UI and, for a finished scan, saves its fixture straight away.
+     * A completed scan can be saved even if the activity disappears before its UI callback runs.
+     */
     private fun dispatchScanCaptureProgressFromGlThread(
         scanCaptureProgress: KeyframeScanProgress?,
         isScanCommandResult: Boolean = false,
@@ -423,6 +460,7 @@ class ScanActivity : Activity() {
         scanCaptureProgress?.newlyCompletedScan?.let(::writeScanFixtureAndReportResult)
     }
 
+    /** Updates the UI for new progress and starts reconstruction when a scan completes. */
     private fun applyScanCaptureProgressToControls(scanCaptureProgress: KeyframeScanProgress) {
         if (scanCaptureProgress.isCapturing && latestScanProgressFromGlThread?.isCapturing != true) {
             scanFixtureSaveStatus = null
@@ -441,6 +479,7 @@ class ScanActivity : Activity() {
         updateScanCaptureControls()
     }
 
+    /** Saves the completed scan as a fixture and shows whether it worked. */
     private fun writeScanFixtureAndReportResult(completedScan: CapturedScan) {
         scanFixtureRecorder.saveFixture(completedScan) { savedFixtureResult ->
             if (isDestroyed) return@saveFixture
@@ -455,6 +494,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Retries saving a fixture that failed to save. */
     private fun retrySavingCompletedScanFixture() {
         if (isAwaitingScanCommandResult) return
         val failedSave = scanFixtureSaveStatus as? ScanFixtureSaveStatus.Failed ?: return
@@ -463,6 +503,7 @@ class ScanActivity : Activity() {
         writeScanFixtureAndReportResult(failedSave.completedScan)
     }
 
+    /** Refreshes every control's visibility, text and enabled state from the current state. */
     private fun updateScanCaptureControls() {
         val scanCaptureProgress = latestScanProgressFromGlThread
         val showBoxControls = canAdjustPlacedScanVolume()
@@ -486,6 +527,7 @@ class ScanActivity : Activity() {
         scanModelControls.updateButtons()
     }
 
+    /** Shows Start scan, Finish scan or Start new scan as appropriate. */
     private fun updateScanCaptureActionButton(scanCaptureProgress: KeyframeScanProgress?) {
         val isScanCapturing = scanCaptureProgress?.isCapturing == true
         val shouldShowScanCaptureAction = isCameraPreviewResumed && (canStartScan() || isScanCapturing) &&
@@ -502,17 +544,21 @@ class ScanActivity : Activity() {
         )
     }
 
+    /** True while the camera is tracking and the placed box's anchor is tracked. */
     private fun canStartScan(): Boolean =
         isCameraTrackingReady && scanVolumeAnchorTrackingState == TrackingState.TRACKING
 
+    /** True if the box may be moved, rotated or resized and no model is under review. */
     private fun canAdjustPlacedScanVolume(): Boolean =
         canMoveOrRotatePlacement() && !scanModelControls.isShowingModel
 
+    /** True if the box (or the model being placed) may be moved or rotated right now. */
     private fun canMoveOrRotatePlacement(): Boolean =
         isCameraPreviewResumed && canStartScan() && latestScanProgressFromGlThread?.isCapturing != true &&
             !isAwaitingScanCommandResult && !isAwaitingScanVolumePlacement && !isDraggingScanVolume &&
             !scanModelControls.isBusy && (!scanModelControls.isShowingModel || scanModelControls.isPlacingModel)
 
+    /** Shows the hint that fits the current step, such as finding a surface, placing the box or dragging it. */
     private fun updateScanVolumeInstructions(isScanCapturing: Boolean) {
         val scanVolumeInstructionsResourceId = when {
             !isCameraPreviewResumed || !isCameraTrackingReady -> null
@@ -539,6 +585,7 @@ class ScanActivity : Activity() {
         scanVolumeInstructionsTextView.visibility = View.VISIBLE
     }
 
+    /** Shows the keyframe count while scanning, or the capture and fixture summary afterwards. */
     private fun updateScanProgressText(scanCaptureProgress: KeyframeScanProgress?) {
         if (scanCaptureProgress == null || scanModelControls.isBusy || scanModelControls.isShowingModel ||
             (!isCameraPreviewResumed && scanCaptureProgress.isCapturing)
@@ -555,6 +602,7 @@ class ScanActivity : Activity() {
         scanProgressTextView.visibility = View.VISIBLE
     }
 
+    /** The summary shown after a scan: keyframes captured and the fixture save status. */
     private fun completedScanStatusText(capturedKeyframeCount: Int): String {
         val captureSummary = getString(R.string.scan_capture_finished, capturedKeyframeCount)
         val fixtureSummary = when (val fixtureSaveStatus = scanFixtureSaveStatus) {
@@ -566,6 +614,7 @@ class ScanActivity : Activity() {
         return "$captureSummary\n$fixtureSummary"
     }
 
+    /** Pauses the preview after another app took the camera and offers a retry. */
     private fun pauseCameraPreviewAfterCameraLoss(cameraUnavailableException: CameraNotAvailableException) {
         runOnUiThread {
             if (!isCameraPreviewResumed) return@runOnUiThread
@@ -574,6 +623,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Shows that the camera is unavailable, with a retry button. */
     private fun showCameraUnavailableWithRetry(cameraUnavailableException: CameraNotAvailableException) {
         Log.w(TAG, "ARCore camera unavailable", cameraUnavailableException)
         showCameraStatus(
@@ -583,11 +633,13 @@ class ScanActivity : Activity() {
         )
     }
 
+    /** Logs and shows that ARCore could not start. */
     private fun showArCoreStartupFailure(arCoreStartupException: Exception) {
         Log.w(TAG, "ARCore unavailable", arCoreStartupException)
         showCameraStatus(R.string.arcore_unavailable)
     }
 
+    /** Shows a camera status message, adding a warning if OpenCV failed to load. */
     private fun showCameraStatusWithOpenCvWarningIfNeeded(statusMessageResourceId: Int) {
         showCameraStatus(statusMessageResourceId)
         if (!didOpenCvNativeLibraryLoad) {
@@ -595,6 +647,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Shows a status message, optionally with an action button. */
     private fun showCameraStatus(
         messageResourceId: Int,
         actionLabelResourceId: Int? = null,
@@ -611,6 +664,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Builds the screen: the full-screen camera preview, a bottom status panel with all controls, and a Home button. */
     private fun createCameraPreviewWithStatusOverlay(): FrameLayout {
         cameraStatusTextView = TextView(this).apply { setTextColor(Color.WHITE) }
         cameraStatusActionButton = Button(this).apply { visibility = View.GONE }
@@ -678,6 +732,7 @@ class ScanActivity : Activity() {
         }
     }
 
+    /** Whether the last completed scan's fixture is saving, was saved, or failed (keeping the scan for a retry). */
     private sealed interface ScanFixtureSaveStatus {
         data object Saving : ScanFixtureSaveStatus
         data class Saved(val directoryName: String) : ScanFixtureSaveStatus

@@ -10,6 +10,7 @@ import com.scantoar.shared.DepthFrame
 import com.scantoar.shared.Intrinsics
 import com.scantoar.shared.Keyframe
 
+/** Turns one tracked ARCore frame into a [Keyframe]: CPU camera image, its intrinsics, the camera pose and optional raw depth. */
 internal object ArCoreKeyframeCapture {
     /**
      * Call on the GL thread before the next ARCore frame update. A null result
@@ -45,6 +46,7 @@ internal object ArCoreKeyframeCapture {
         }
     }
 
+    /** Packs the CPU image into gray and RGB planes and attaches its intrinsics, the pose in OpenCV axes and the depth frame. */
     private fun buildKeyframeFromCpuCameraImage(
         cpuCameraImage: Image,
         arCoreCamera: Camera,
@@ -72,6 +74,7 @@ internal object ArCoreKeyframeCapture {
         )
     }
 
+    /** Copies ARCore's CPU-image focal length, principal point and size into our [Intrinsics]. */
     private fun copyCpuImageIntrinsicsFromArCore(arCoreImageIntrinsics: CameraIntrinsics): Intrinsics {
         val (focalLengthXPixels, focalLengthYPixels) = arCoreImageIntrinsics.focalLength
         val (principalPointXPixels, principalPointYPixels) = arCoreImageIntrinsics.principalPoint
@@ -86,6 +89,10 @@ internal object ArCoreKeyframeCapture {
         )
     }
 
+    /**
+     * Converts a world-from-camera matrix from OpenGL camera axes (x right, y up, looking down -z) to OpenCV axes
+     * (x right, y down, looking down +z) by negating the camera's y and z columns. The world frame and camera position are unchanged.
+     */
     private fun convertCameraMatrixToOpenCvAxes(scanWorldFromOpenGlCameraMatrix: FloatArray): FloatArray {
         val columnMajorWorldFromOpenCvCamera = scanWorldFromOpenGlCameraMatrix.copyOf()
 

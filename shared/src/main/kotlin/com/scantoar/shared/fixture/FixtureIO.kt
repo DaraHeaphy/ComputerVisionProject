@@ -25,6 +25,7 @@ object FixtureIO {
     private const val BYTES_PER_CONFIDENCE_PIXEL = 1
     private const val MAXIMUM_PIXELS_PER_IMAGE = 100_000_000L
 
+    /** A recorded scan: its keyframes in capture order and the scan volume the user placed. */
     class LoadedFixture(
         val keyframesInCaptureOrder: List<Keyframe>,
         val scanVolume: ScanVolume,
@@ -39,6 +40,7 @@ object FixtureIO {
         )
     }
 
+    /** Reads index.json, checks the format version and loads the scan volume and every keyframe. */
     private fun parseFixtureDirectory(fixtureDirectory: File): LoadedFixture {
         val indexFile = File(fixtureDirectory, INDEX_FILE_NAME)
         if (!indexFile.isFile) throw IOException("No $INDEX_FILE_NAME in $fixtureDirectory")
@@ -66,6 +68,7 @@ object FixtureIO {
         return LoadedFixture(keyframesInCaptureOrder, scanVolume)
     }
 
+    /** Reads the volume's pose matrix and size, rejecting non-positive dimensions. */
     private fun parseScanVolumeFromJson(scanVolumeJson: JSONObject): ScanVolume {
         val scanVolume = ScanVolume(
             worldFromObject = parseFloatArrayWithExactLength(
@@ -81,6 +84,7 @@ object FixtureIO {
         return scanVolume
     }
 
+    /** Reads one keyframe's metadata and its gray, RGB and optional depth files. */
     private fun readKeyframeFromJson(fixtureDirectory: File, keyframeJson: JSONObject): Keyframe {
         val colourCameraIntrinsics = parseIntrinsicsFromJson(keyframeJson.getJSONObject("intrinsics"))
         val imagePixelCount = colourCameraIntrinsics.width * colourCameraIntrinsics.height
@@ -106,6 +110,7 @@ object FixtureIO {
         )
     }
 
+    /** Reads a depth frame: 16-bit little-endian millimetres plus 8-bit confidence, at the depth intrinsics' resolution. */
     private fun readDepthFrameFromJson(fixtureDirectory: File, depthJson: JSONObject): DepthFrame {
         val depthCameraIntrinsics = parseIntrinsicsFromJson(depthJson.getJSONObject("intrinsics"))
         val depthPixelCount = depthCameraIntrinsics.width * depthCameraIntrinsics.height
@@ -122,6 +127,7 @@ object FixtureIO {
         )
     }
 
+    /** Reads a file named in index.json, rejecting names with path separators and files of the wrong size. */
     private fun readBinaryFileWithExactSize(
         fixtureDirectory: File,
         fileNameFromIndex: String,
@@ -144,6 +150,7 @@ object FixtureIO {
         return fileBytes
     }
 
+    /** Reads and validates camera intrinsics: positive size, positive finite focal lengths, finite principal point. */
     private fun parseIntrinsicsFromJson(intrinsicsJson: JSONObject): Intrinsics {
         val intrinsics = Intrinsics(
             fx = intrinsicsJson.getDouble("fx").toFloat(),
@@ -164,6 +171,7 @@ object FixtureIO {
         return intrinsics
     }
 
+    /** Reads a JSON number array that must have exactly [expectedLength] finite entries. */
     private fun parseFloatArrayWithExactLength(jsonNumberArray: JSONArray, expectedLength: Int): FloatArray {
         if (jsonNumberArray.length() != expectedLength) {
             throw IOException("Expected $expectedLength numbers, got ${jsonNumberArray.length()}")
@@ -173,7 +181,7 @@ object FixtureIO {
         return parsedNumbers
     }
 
-    // ByteBuffer reads big-endian unless told otherwise; the depth files are little-endian.
+    /** Decodes little-endian 16-bit values; ByteBuffer reads big-endian unless told otherwise. */
     private fun convertLittleEndianBytesToShorts(littleEndianBytes: ByteArray): ShortArray {
         val shortValues = ShortArray(littleEndianBytes.size / 2)
         ByteBuffer.wrap(littleEndianBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shortValues)

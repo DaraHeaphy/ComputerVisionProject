@@ -1,5 +1,6 @@
 package com.scantoar.sfm.frontend
 
+/** One keypoint in one keyframe: a node in the track union-find. */
 internal data class KeypointObservation(val keyframeId: Int, val keypointIndex: Int)
 
 /**
@@ -11,6 +12,7 @@ internal data class KeypointObservation(val keyframeId: Int, val keypointIndex: 
 internal class KeypointTrackBuilder {
     private val parentObservationInUnionFind = HashMap<KeypointObservation, KeypointObservation>()
 
+    /** Merges the groups of the two matched keypoints, since they show the same physical point. */
     fun recordVerifiedMatch(observationInImageA: KeypointObservation, observationInImageB: KeypointObservation) {
         val groupRepresentativeOfA = findGroupRepresentative(observationInImageA)
         val groupRepresentativeOfB = findGroupRepresentative(observationInImageB)
@@ -44,6 +46,7 @@ internal class KeypointTrackBuilder {
         return trackIdByObservation
     }
 
+    /** True if the group spans at least two keyframes and never holds two keypoints from the same keyframe. */
     private fun isConsistentTrack(observationsInGroup: List<KeypointObservation>): Boolean {
         val distinctKeyframeCount = observationsInGroup.map { it.keyframeId }.toSet().size
         val seenInAtLeastTwoKeyframes = observationsInGroup.size >= 2
@@ -51,6 +54,7 @@ internal class KeypointTrackBuilder {
         return seenInAtLeastTwoKeyframes && neverTwiceInOneKeyframe
     }
 
+    /** Union-find lookup of the root of the observation's group, with path compression so later lookups are fast. */
     private fun findGroupRepresentative(observation: KeypointObservation): KeypointObservation {
         var groupRepresentative = parentObservationInUnionFind.getOrPut(observation) { observation }
         while (true) {

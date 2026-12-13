@@ -6,11 +6,22 @@ import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import kotlin.math.abs
 
+/**
+ * Slides the scan box along its support plane, following the finger.
+ * The box keeps the point that was grabbed under the finger and keeps its rotation.
+ *
+ * @param grabbedPointInAnchor the grabbed point on the plane, in the anchor's frame.
+ */
 internal class ScanVolumePlaneDrag private constructor(private val grabbedPointInAnchor: FloatArray) {
     private var anchorFromPreviewBox: Pose? = null
 
+    /** Where the box would be if the drag ended now, or null before the finger has moved onto the plane. */
     fun previewPose(worldFromAnchor: Pose): Pose? = anchorFromPreviewBox?.let(worldFromAnchor::compose)
 
+    /**
+     * Moves the preview so the grabbed point sits under [pointer], as long as the box stays on the plane.
+     * The preview is stored relative to the live anchor so ARCore can keep refining its world pose.
+     */
     fun updatePreview(frame: Frame, plane: Plane, pointer: ScanVolumeScreenPoint, worldFromAnchor: Pose) {
         val worldFromPlane = plane.centerPose
         val pointerOnPlane = screenPointOnPlane(frame, pointer, worldFromPlane) ?: return
@@ -32,6 +43,7 @@ internal class ScanVolumePlaneDrag private constructor(private val grabbedPointI
     }
 
     companion object {
+        /** Starts a drag at [holdPoint]; null if the finger is not over the plane. */
         fun begin(
             frame: Frame,
             plane: Plane,
@@ -44,6 +56,12 @@ internal class ScanVolumePlaneDrag private constructor(private val grabbedPointI
             return ScanVolumePlaneDrag(anchorFromPlane.transformPoint(grabbedPointOnPlane))
         }
 
+        /**
+         * Casts a ray from the camera through a screen point and intersects it with the plane (y = 0 in the plane frame).
+         * The camera pose uses OpenGL axes, so image y is flipped and the camera looks along -z.
+         *
+         * @return the hit point in the plane frame, or null if the ray is parallel to the plane or the hit is behind the camera.
+         */
         private fun screenPointOnPlane(frame: Frame, point: ScanVolumeScreenPoint, worldFromPlane: Pose): FloatArray? {
             val imagePoint = FloatArray(2)
             frame.transformCoordinates2d(

@@ -8,6 +8,7 @@ import com.google.ar.core.TrackingState
 internal class HorizontalSurfaceTracker {
     private val knownUpwardFacingPlanes = mutableSetOf<Plane>()
 
+    /** True if the camera is tracking and at least one upward-facing horizontal plane, such as a table, is currently tracked. */
     fun hasTrackedSurface(frame: Frame, cameraTrackingState: TrackingState): Boolean {
         for (plane in frame.getUpdatedTrackables(Plane::class.java)) {
             if (plane.type == Plane.Type.HORIZONTAL_UPWARD_FACING) {

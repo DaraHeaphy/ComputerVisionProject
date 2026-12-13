@@ -21,6 +21,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
+/** The start screen: starts a new scan, opens the saved-scan library, or shows scanning tips. */
 class HomeActivity : Activity() {
     private val libraryWorker = Executors.newSingleThreadExecutor()
     private var isShowingLibrary = false
@@ -52,6 +53,7 @@ class HomeActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Shows the logo, a short description and the main actions. */
     private fun showHome() {
         isShowingLibrary = false
         val content = showPage()
@@ -80,6 +82,7 @@ class HomeActivity : Activity() {
         }, rowWithTopGap(6))
     }
 
+    /** Shows the saved scans, loaded on a worker thread; results from an outdated request are ignored. */
     private fun showLibrary() {
         isShowingLibrary = true
         val request = ++libraryRequest
@@ -104,6 +107,7 @@ class HomeActivity : Activity() {
         }
     }
 
+    /** A tappable row for one saved scan that opens it in the scanner. */
     private fun scanRow(scan: SavedScanListing): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = ScanUi.roundedBackground(context, ScanUi.BUTTON_BACKGROUND, 16)
@@ -119,6 +123,7 @@ class HomeActivity : Activity() {
         setOnClickListener { openScanner(scan.scanName) }
     }
 
+    /** Replaces the screen with an empty scrolling page and returns its content column. */
     private fun showPage(): LinearLayout {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -133,6 +138,7 @@ class HomeActivity : Activity() {
         return content
     }
 
+    /** A styled button that runs [onClick]. */
     private fun action(title: Int, primary: Boolean = false, onClick: () -> Unit): Button =
         Button(this).apply {
             setText(title)
@@ -140,10 +146,12 @@ class HomeActivity : Activity() {
             setOnClickListener { onClick() }
         }
 
+    /** Full-width layout parameters with a top margin of [gapDp]. */
     private fun rowWithTopGap(gapDp: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
         topMargin = ScanUi.dp(this@HomeActivity, gapDp)
     }
 
+    /** Opens the scanner, optionally showing the saved scan called [savedScanName]. */
     private fun openScanner(savedScanName: String? = null) {
         startActivity(Intent(this, ScanActivity::class.java).apply {
             if (savedScanName != null) putExtra(ScanActivity.EXTRA_SAVED_SCAN_NAME, savedScanName)

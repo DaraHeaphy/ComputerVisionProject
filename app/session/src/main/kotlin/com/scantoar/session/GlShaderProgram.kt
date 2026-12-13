@@ -2,6 +2,7 @@ package com.scantoar.session
 
 import android.opengl.GLES20
 
+/** Compiles and links a GLSL program for the session renderers; throws with OpenGL's info log on failure. */
 internal fun linkGlShaderProgram(vertexShaderSource: String, fragmentShaderSource: String): Int {
     val vertexShaderId = compileGlShader(GLES20.GL_VERTEX_SHADER, vertexShaderSource)
     val fragmentShaderId = compileGlShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderSource)
@@ -18,6 +19,7 @@ internal fun linkGlShaderProgram(vertexShaderSource: String, fragmentShaderSourc
     return programId
 }
 
+/** Compiles one shader; throws with the compiler log on failure. */
 private fun compileGlShader(shaderType: Int, shaderSource: String): Int {
     val shaderId = GLES20.glCreateShader(shaderType)
     GLES20.glShaderSource(shaderId, shaderSource)

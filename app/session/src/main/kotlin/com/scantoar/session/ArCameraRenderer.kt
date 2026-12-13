@@ -34,22 +34,26 @@ internal class ArCameraRenderer(
     private var arCoreSessionWithBoundCameraTexture: Session? = null
     private var hasLostCameraAccess = false
 
+    /** Sets the scan to review, or null to go back to placing the scan box. Takes effect on the next frame. */
     fun showModelOnGlThread(display: ScanReviewDisplay?) {
         reviewDisplay = display
     }
 
+    /** Orbits the off-camera review preview by a finger drag, given in pixels. */
     fun orbitReview(offsetXPixels: Float, offsetYPixels: Float) {
         if (viewportWidthPixels > 0) {
             reviewPreview.orbit(offsetXPixels / viewportWidthPixels, offsetYPixels / viewportWidthPixels)
         }
     }
 
+    /** Forgets per-session GL state so a resumed ARCore session gets the camera texture and display geometry again. */
     fun resetForResume() {
         arCoreSessionWithBoundCameraTexture = null
         displayRotationAppliedToArCore = null
         hasLostCameraAccess = false
     }
 
+    /** Creates the GL resources of every renderer. A new surface loses all previous GPU objects. */
     override fun onSurfaceCreated(unusedGl: GL10?, unusedEglConfig: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         cameraBackgroundRenderer.initialize()
@@ -58,6 +62,7 @@ internal class ArCameraRenderer(
         arCoreSessionWithBoundCameraTexture = null
     }
 
+    /** Records the new viewport size; ARCore's display geometry is updated on the next frame. */
     override fun onSurfaceChanged(unusedGl: GL10?, widthPixels: Int, heightPixels: Int) {
         GLES20.glViewport(0, 0, widthPixels, heightPixels)
         viewportWidthPixels = widthPixels
@@ -65,6 +70,10 @@ internal class ArCameraRenderer(
         displayRotationAppliedToArCore = null
     }
 
+    /**
+     * Draws one frame: either the off-camera review preview, or the camera image followed by
+     * the scan box or the reconstructed model anchored in the AR scene.
+     */
     override fun onDrawFrame(unusedGl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         if (viewportWidthPixels == 0 || viewportHeightPixels == 0) return
@@ -87,6 +96,7 @@ internal class ArCameraRenderer(
         drawScanOverlayWhenTracked(arCoreFrame)
     }
 
+    /** Draws the scan box wireframe, or the model placed at the box's pose, when ARCore is tracking. */
     private fun drawScanOverlayWhenTracked(arCoreFrame: Frame) {
         val review = reviewDisplay
         scannedModelRenderer.uploadModelIfChanged(review?.model, review?.drawSurface == true)
@@ -110,12 +120,14 @@ internal class ArCameraRenderer(
         scannedModelRenderer.drawModel(projectionMatrix, viewMatrix, worldFromModelMatrix, review.pointLimit)
     }
 
+    /** Tells a new ARCore session which GL texture to stream the camera image into. */
     private fun bindCameraTextureToSessionIfNeeded(runningArCoreSession: Session) {
         if (arCoreSessionWithBoundCameraTexture === runningArCoreSession) return
         runningArCoreSession.setCameraTextureName(cameraBackgroundRenderer.cameraTextureId)
         arCoreSessionWithBoundCameraTexture = runningArCoreSession
     }
 
+    /** Passes the display rotation and viewport size to ARCore when they change, so the camera image and projection fit the screen. */
     private fun updateArCoreDisplayGeometryIfNeeded(runningArCoreSession: Session) {
         val currentDisplayRotation = displayRotation()
         if (currentDisplayRotation == displayRotationAppliedToArCore) return
@@ -123,6 +135,7 @@ internal class ArCameraRenderer(
         displayRotationAppliedToArCore = currentDisplayRotation
     }
 
+    /** Advances ARCore to the latest frame, or reports once that another app took the camera. */
     private fun updateArCoreFrameOrReportCameraLoss(runningArCoreSession: Session): Frame? {
         return try {
             runningArCoreSession.update()

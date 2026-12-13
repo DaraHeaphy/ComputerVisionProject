@@ -26,6 +26,7 @@ class ScannedModelRenderer {
     private val viewFromModelMatrix = FloatArray(16)
     private val modelViewProjectionMatrix = FloatArray(16)
 
+    /** On-screen diameter of each point, clamped to the supported range. */
     var pointSizePixels: Float = DEFAULT_POINT_SIZE_PIXELS
         set(requestedPointSizePixels) {
             field = requestedPointSizePixels.coerceIn(MINIMUM_POINT_SIZE_PIXELS, MAXIMUM_POINT_SIZE_PIXELS)
@@ -47,6 +48,12 @@ class ScannedModelRenderer {
         vertexCountOnGpu = 0
     }
 
+    /**
+     * Uploads [model] to the GPU unless the same model is already there in the same display mode.
+     *
+     * @param model the model to draw, or null to draw nothing.
+     * @param showSurfaceMesh draw triangles when the model has them; otherwise draw points.
+     */
     fun uploadModelIfChanged(model: ScannedModel?, showSurfaceMesh: Boolean) {
         val triangleIndices = model?.indices?.takeIf { showSurfaceMesh && it.isNotEmpty() }
         val shouldDrawSurfaceMesh = triangleIndices != null
@@ -93,6 +100,7 @@ class ScannedModelRenderer {
         Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, 0)
     }
 
+    /** Uploads one per-vertex attribute (positions or colours), expanded per triangle corner when drawing a mesh. */
     private fun uploadVertexAttribute(bufferId: Int, components: FloatArray, triangleIndices: IntArray?) {
         val attributeBuffer = if (triangleIndices == null) {
             copyIntoNativeOrderFloatBuffer(components)
@@ -102,7 +110,10 @@ class ScannedModelRenderer {
         uploadFloatsToGlArrayBuffer(bufferId, attributeBuffer)
     }
 
-    // Expanding on upload keeps the renderer compatible with GLES 2 devices without 32-bit index support.
+    /**
+     * Repeats each vertex's 3 components once per triangle corner, so triangles can be drawn without an index buffer.
+     * Expanding on upload keeps the renderer compatible with GLES 2 devices without 32-bit index support.
+     */
     private fun expandTriangleAttribute(components: FloatArray, triangleIndices: IntArray): FloatBuffer {
         val expanded = allocateNativeOrderFloatBuffer(triangleIndices.size * 3)
         for (vertexIndex in triangleIndices) {

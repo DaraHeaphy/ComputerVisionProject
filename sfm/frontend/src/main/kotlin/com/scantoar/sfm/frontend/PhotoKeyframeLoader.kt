@@ -19,6 +19,14 @@ object PhotoKeyframeLoader {
     private const val ONE_SECOND_IN_NANOSECONDS = 1_000_000_000L
     private const val DIGITS_TO_PAD_NUMBERS_TO = 20
 
+    /**
+     * Loads every JPEG or PNG in [photoDirectory] as a keyframe, sorted by file name with numbers compared by value
+     * (so img2 comes before img10). Keyframe ids are 0, 1, 2, ... in that order.
+     *
+     * @param maximumLongerSidePixels photos are shrunk so their longer side is at most this.
+     * @param focalLengthAsFractionOfLongerSide the guessed focal length; 0.75 is close to a phone main camera.
+     * @throws IOException when the directory cannot be listed, has no photos, or a photo cannot be decoded.
+     */
     fun loadPhotosAsKeyframesSortedByFileName(
         photoDirectory: File,
         maximumLongerSidePixels: Int = 1280,
@@ -39,6 +47,7 @@ object PhotoKeyframeLoader {
         }
     }
 
+    /** Decodes, shrinks and converts one photo into a keyframe with guessed intrinsics and an identity pose. */
     private fun loadPhotoAsKeyframe(
         photoFile: File,
         keyframeId: Int,
@@ -62,6 +71,7 @@ object PhotoKeyframeLoader {
         )
     }
 
+    /** Pinhole intrinsics with square pixels, the principal point at the image centre and the guessed focal length. */
     private fun guessIntrinsicsWithCentredPrincipalPoint(
         grayAndRgbPlanes: GrayAndRgbPlanes,
         focalLengthAsFractionOfLongerSide: Float,
@@ -79,9 +89,11 @@ object PhotoKeyframeLoader {
         )
     }
 
+    /** Pads every digit run with leading zeros so that a plain string sort orders numbers by value. */
     private fun padNumbersSoTheySortByValue(fileName: String): String =
         fileName.replace(Regex("\\d+")) { digitRun -> digitRun.value.padStart(DIGITS_TO_PAD_NUMBERS_TO, '0') }
 
+    /** Downscales [image] with area interpolation if its longer side exceeds the limit; otherwise returns it unchanged. */
     private fun shrinkSoLongerSideIsAtMost(image: Mat, maximumLongerSidePixels: Int): Mat {
         val scaleFactor = maximumLongerSidePixels.toDouble() / maxOf(image.cols(), image.rows())
         if (scaleFactor >= 1.0) return image

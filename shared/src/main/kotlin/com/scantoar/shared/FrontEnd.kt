@@ -12,6 +12,7 @@ class VerifiedPair(
     val trackIds: IntArray,
 )
 
+/** Feature matching between keyframes: the seam between the SfM front end and back end. */
 fun interface FrontEnd {
     /** Blocking. Returns only pairs that passed geometric verification. */
     fun match(keyframes: List<Keyframe>): List<VerifiedPair>

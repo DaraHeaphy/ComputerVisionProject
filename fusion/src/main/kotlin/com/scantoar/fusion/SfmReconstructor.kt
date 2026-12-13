@@ -14,9 +14,9 @@ import com.scantoar.shared.ScannedModel
 import com.scantoar.shared.VerifiedPair
 import java.util.concurrent.CancellationException
 
-// numbers for logging and the evaluation that the shared report has no room for
+/** Numbers for logging and the evaluation that the shared [ReconstructionReport] has no room for. */
 data class ReconstructionDiagnostics(
-    // null when sfm poses were kept
+    /** Why SfM was rejected and ARCore poses were used, or null when SfM poses were kept. */
     val fallbackReason: String?,
     val verifiedPairs: Int,
     val sparsePointsBeforeCrop: Int,
@@ -28,9 +28,18 @@ data class ReconstructionDiagnostics(
     val stageMillis: Map<String, Long>,
 )
 
+/** A reconstruction result together with its diagnostics. */
 class DetailedReconstruction(val result: ReconstructionResult, val diagnostics: ReconstructionDiagnostics)
 
-// opencv must be loaded first (OpenCVLoader.initLocal() on android); pass depthFusion = null for a sparse model only
+/**
+ * The full reconstruction pipeline behind the app's [Reconstructor] interface:
+ * feature matching, SfM, cropping to the scan volume, optional depth fusion and validation.
+ *
+ * OpenCV must be loaded first (OpenCVLoader.initLocal() on Android).
+ *
+ * @param depthFusion depth fusion settings, or null to produce a sparse model only.
+ * @param belowPlaneToleranceMetres how far below the support plane a point may be and still be kept.
+ */
 class SfmReconstructor(
     private val frontEnd: FrontEnd,
     private val sfmConfig: SfmConfig = SfmConfig(),
@@ -38,13 +47,20 @@ class SfmReconstructor(
     private val belowPlaneToleranceMetres: Double = 0.0,
 ) : Reconstructor {
 
+    /** Runs the pipeline and returns only the result the app needs. See [reconstructWithDiagnostics]. */
     override fun reconstruct(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
         onProgress: (stage: String, fraction: Float) -> Unit,
     ): ReconstructionResult = reconstructWithDiagnostics(keyframes, volume, onProgress).result
 
-    // the app only needs to catch reconstruction exceptions, so unexpected errors are wrapped as one
+    /**
+     * Runs the pipeline and also returns diagnostics.
+     * The app only needs to catch reconstruction exceptions, so unexpected runtime errors are wrapped as one.
+     *
+     * @throws ReconstructionException when no valid, non-empty model can be produced.
+     * @throws CancellationException when the worker thread is interrupted.
+     */
     fun reconstructWithDiagnostics(
         keyframes: List<Keyframe>,
         volume: ScanVolume,
@@ -61,6 +77,7 @@ class SfmReconstructor(
         }
     }
 
+    /** The state of one pipeline run: its inputs, start time and per-stage timings. */
     private inner class PipelineRun(
         private val keyframes: List<Keyframe>,
         private val volume: ScanVolume,
@@ -69,6 +86,10 @@ class SfmReconstructor(
         private val startNanos = System.nanoTime()
         private val stageMillis = LinkedHashMap<String, Long>()
 
+        /**
+         * Runs every stage in order and assembles the result and diagnostics.
+         * The model's vertices are the sparse SfM points followed by the depth points, so depth triangle indices are offset by the sparse point count.
+         */
         fun execute(): DetailedReconstruction {
             val pairs = timedStage(STAGE_MATCH) { matchFeatures() }
             val sparse = timedStage(STAGE_SFM) { SfmBackend(sfmConfig).reconstruct(keyframes, pairs, onProgress) }
@@ -88,18 +109,23 @@ class SfmReconstructor(
             )
         }
 
-        // the app cancels by interrupting the worker thread, so check between stages
+        /**
+         * Runs [block] and records how long it took under [name].
+         * The app cancels by interrupting the worker thread, so the interrupt flag is checked before each stage.
+         */
         private fun <T> timedStage(name: String, block: () -> T): T {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Reconstruction cancelled")
             val stageStart = System.nanoTime()
             return block().also { stageMillis[name] = (System.nanoTime() - stageStart) / 1_000_000 }
         }
 
+        /** Asks the front end for verified keyframe pairs. */
         private fun matchFeatures(): List<VerifiedPair> {
             onProgress(STAGE_MATCH, 0f)
             return frontEnd.match(keyframes).also { onProgress(STAGE_MATCH, 1f) }
         }
 
+        /** Crops and colours the sparse points; throws if none lies inside the scan volume. */
         private fun assembleSparseModel(sparse: SparseReconstruction): ColoredPoints {
             onProgress(STAGE_ASSEMBLE, 0f)
             val points = ModelAssembler(belowPlaneToleranceMetres).cropAndColourSparsePoints(sparse, volume)
@@ -110,6 +136,7 @@ class SfmReconstructor(
             return points
         }
 
+        /** Runs depth fusion when it is enabled and at least one keyframe has depth; null otherwise. */
         private fun densifyIfDepthAvailable(sparse: SparseReconstruction): DepthFusion.Result? {
             if (depthFusion == null || keyframes.none { it.depth != null }) return null
             return timedStage(STAGE_DEPTH) {
@@ -117,6 +144,7 @@ class SfmReconstructor(
             }
         }
 
+        /** Fills the shared report the app shows to the user. */
         private fun report(sparse: SparseReconstruction, sparseModel: ColoredPoints) = ReconstructionReport(
             poseSource = sparse.poseSource,
             registeredKeyframes = sparse.registeredKeyframes,
@@ -127,6 +155,7 @@ class SfmReconstructor(
             processingMs = (System.nanoTime() - startNanos) / 1_000_000,
         )
 
+        /** Collects reprojection error statistics, point counts and stage timings. */
         private fun diagnostics(sparse: SparseReconstruction, pairs: List<VerifiedPair>, dense: DepthFusion.Result?): ReconstructionDiagnostics {
             val errors = sparse.reprojectionErrorsPx.sorted()
             return ReconstructionDiagnostics(

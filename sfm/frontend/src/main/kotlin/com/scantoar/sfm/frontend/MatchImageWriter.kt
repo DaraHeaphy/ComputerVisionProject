@@ -22,6 +22,11 @@ object MatchImageWriter {
     private const val CAPTION_THICKNESS_PIXELS = 2
     private val CAPTION_TOP_LEFT_CORNER = Point(12.0, 32.0)
 
+    /**
+     * Saves an image of two keyframes side by side with a line for every [drawEveryNthMatch]-th match.
+     *
+     * @return true if OpenCV wrote the file.
+     */
     internal fun saveKeypointMatchesSideBySide(
         keyframeA: Keyframe,
         keypointsInImageA: DetectedKeypoints,
@@ -78,6 +83,7 @@ object MatchImageWriter {
         }
     }
 
+    /** Draws the match lines onto the side-by-side image, shifting image B's points right by image A's width, and adds a caption. */
     private fun drawMatchLinesAndCaption(
         sideBySideImage: Mat,
         keyframeA: Keyframe,
@@ -110,6 +116,7 @@ object MatchImageWriter {
         )
     }
 
+    /** Concatenates both keyframes horizontally, padding the shorter one at the bottom. The caller releases the result. */
     private fun placeKeyframesSideBySide(keyframeA: Keyframe, keyframeB: Keyframe): Mat = useMatsThenRelease {
         val commonHeight = maxOf(keyframeA.intrinsics.height, keyframeB.intrinsics.height)
         val imageAInBgrOrder = releaseLater(convertKeyframeToBgrMatPaddedToHeight(keyframeA, commonHeight))
@@ -119,6 +126,7 @@ object MatchImageWriter {
         sideBySideImage
     }
 
+    /** Draws one match as a green line with a small circle at each end. */
     private fun drawMatchLineWithEndCircles(image: Mat, pixelInImageA: Point, pixelInImageBOnCanvas: Point) {
         val lineColour = MATCH_LINE_COLOUR_GREEN
         Imgproc.line(image, pixelInImageA, pixelInImageBOnCanvas, lineColour, LINE_THICKNESS_PIXELS, Imgproc.LINE_AA)
@@ -129,6 +137,7 @@ object MatchImageWriter {
         }
     }
 
+    /** Converts a keyframe to a BGR Mat and pads it with black rows to [targetHeight]. The caller releases the result. */
     private fun convertKeyframeToBgrMatPaddedToHeight(keyframe: Keyframe, targetHeight: Int): Mat = useMatsThenRelease {
         val imageInRgbOrder = releaseLater(convertRgbPlaneToOpenCvMat(keyframe))
         val imageInBgrOrder = Mat()
