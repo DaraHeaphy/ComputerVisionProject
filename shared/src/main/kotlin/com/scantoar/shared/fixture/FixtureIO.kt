@@ -128,8 +128,8 @@ object FixtureIO {
         expectedByteCount: Int,
     ): ByteArray {
         // A name like "../secret" would read outside the fixture folder.
-        val fileNameLeavesFixtureFolder =
-            fileNameFromIndex.isEmpty() || '/' in fileNameFromIndex || '\\' in fileNameFromIndex || fileNameFromIndex == "." || fileNameFromIndex == ".."
+        val fileNameLeavesFixtureFolder = fileNameFromIndex in setOf("", ".", "..") ||
+            '/' in fileNameFromIndex || '\\' in fileNameFromIndex
         if (fileNameLeavesFixtureFolder) {
             throw IOException("Invalid file name '$fileNameFromIndex' (no path separators allowed)")
         }

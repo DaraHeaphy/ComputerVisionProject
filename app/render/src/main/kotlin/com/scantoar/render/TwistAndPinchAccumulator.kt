@@ -4,7 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 
 /**
- * The gesture maths of [ModelTwistAndPinchGestures], kept free of Android types so it can be tested on a laptop.
+ * Two-finger twist and pinch maths for a placed model, kept free of Android types so it can be tested on a laptop.
  * Updated on the UI thread and read on the GL thread.
  */
 internal class TwistAndPinchAccumulator {

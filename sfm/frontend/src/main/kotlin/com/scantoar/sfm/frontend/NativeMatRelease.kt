@@ -23,3 +23,13 @@ internal inline fun <Result> useMatsThenRelease(useMats: NativeMatsToRelease.() 
         nativeMatsToRelease.releaseAll()
     }
 }
+
+/** Hands [mat] to [useMat]; if [useMat] throws, the Mat is released first, otherwise the caller owns it. */
+internal inline fun <MatType : Mat, Result> releaseMatIfThrows(mat: MatType, useMat: (MatType) -> Result): Result {
+    try {
+        return useMat(mat)
+    } catch (failure: Throwable) {
+        mat.release()
+        throw failure
+    }
+}

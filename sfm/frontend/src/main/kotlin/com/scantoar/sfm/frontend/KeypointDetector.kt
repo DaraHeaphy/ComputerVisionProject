@@ -23,6 +23,16 @@ internal class DetectedKeypoints(
 
     fun pixelRowOfKeypoint(keypointIndex: Int): Float = keypointPixelCoordinates[2 * keypointIndex + 1]
 
+    /** Flat column, row, column, row ... coordinates of the given keypoints, in the order given. */
+    fun collectPixelCoordinatesOfKeypoints(keypointIndices: List<Int>): FloatArray {
+        val pixelCoordinates = FloatArray(keypointIndices.size * 2)
+        for ((position, keypointIndex) in keypointIndices.withIndex()) {
+            pixelCoordinates[2 * position] = pixelColumnOfKeypoint(keypointIndex)
+            pixelCoordinates[2 * position + 1] = pixelRowOfKeypoint(keypointIndex)
+        }
+        return pixelCoordinates
+    }
+
     fun releaseNativeDescriptorMemory() = descriptors.release()
 }
 
@@ -32,21 +42,16 @@ internal class KeypointDetector(parameters: FrontEndParameters = FrontEndParamet
     private val openCvDetector: Feature2D = detectorType.createOpenCvDetector(parameters.maximumKeypointsPerImage)
 
     /** The caller owns the returned descriptors and must call releaseNativeDescriptorMemory. */
-    fun detectKeypointsAndDescriptors(keyframe: Keyframe): DetectedKeypoints {
-        val descriptors = Mat()
-        try {
+    fun detectKeypointsAndDescriptors(keyframe: Keyframe): DetectedKeypoints =
+        releaseMatIfThrows(Mat()) { descriptors ->
             val keypointPixelCoordinates = useMatsThenRelease {
                 val grayImage = releaseLater(convertGrayPlaneToOpenCvMat(keyframe))
                 val detectedKeypointsMat = releaseLater(MatOfKeyPoint())
                 openCvDetector.detectAndCompute(grayImage, releaseLater(Mat()), detectedKeypointsMat, descriptors)
                 convertKeypointsToFlatPixelCoordinates(detectedKeypointsMat)
             }
-            return DetectedKeypoints(keyframe.id, keypointPixelCoordinates, descriptors, detectorType)
-        } catch (detectionFailure: RuntimeException) {
-            descriptors.release()
-            throw detectionFailure
+            DetectedKeypoints(keyframe.id, keypointPixelCoordinates, descriptors, detectorType)
         }
-    }
 
     private fun convertKeypointsToFlatPixelCoordinates(detectedKeypointsMat: MatOfKeyPoint): FloatArray {
         val detectedKeypoints = detectedKeypointsMat.toArray()

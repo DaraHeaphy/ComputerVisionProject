@@ -12,13 +12,6 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
     override fun match(keyframes: List<Keyframe>): List<VerifiedPair> =
         matchKeyframesWithStatistics(keyframes).verifiedPairs
 
-    private class VerifiedKeyframePair(
-        val keypointsInImageA: DetectedKeypoints,
-        val keypointsInImageB: DetectedKeypoints,
-        val matchesConsistentWithCameraMotion: List<KeypointMatch>,
-        val matchesPassingRatioTestCount: Int,
-    )
-
     /**
      * The OpenCV detector and matcher are not safe to share between threads, so each call creates its own.
      * That lets one OpenCvFrontEnd be used from several threads at once.
@@ -37,16 +30,13 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         )
         val detectedKeypointsPerKeyframe = ArrayList<DetectedKeypoints>(keyframesInCaptureOrder.size)
         try {
-            for (keyframe in keyframesInCaptureOrder) {
-                detectedKeypointsPerKeyframe += keypointDetector.detectKeypointsAndDescriptors(keyframe)
+            keyframesInCaptureOrder.mapTo(detectedKeypointsPerKeyframe) { keyframe ->
+                keypointDetector.detectKeypointsAndDescriptors(keyframe)
             }
-            val trackBuilder = KeypointTrackBuilder()
             val verifiedKeyframePairs = matchAndVerifyNeighbouringKeyframePairs(
-                keyframesInCaptureOrder, detectedKeypointsPerKeyframe, keyframePairVerifier, trackBuilder,
-                reportProgressFraction,
+                keyframesInCaptureOrder, detectedKeypointsPerKeyframe, keyframePairVerifier, reportProgressFraction,
             )
-            // Tracks can only be finalised after every pair is recorded: a late match can merge two earlier tracks.
-            val trackIdByObservation = trackBuilder.assignTrackIdsToConsistentTracks()
+            val trackIdByObservation = assignTrackIdsToConsistentTracks(verifiedKeyframePairs)
             return buildResultKeepingOnlyMatchesInConsistentTracks(verifiedKeyframePairs, trackIdByObservation)
         } finally {
             detectedKeypointsPerKeyframe.forEach { detectedKeypoints -> detectedKeypoints.releaseNativeDescriptorMemory() }
@@ -57,67 +47,40 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         keyframesInCaptureOrder: List<Keyframe>,
         detectedKeypointsPerKeyframe: List<DetectedKeypoints>,
         keyframePairVerifier: KeyframePairVerifier,
-        trackBuilder: KeypointTrackBuilder,
         reportProgressFraction: (Float) -> Unit,
     ): List<VerifiedKeyframePair> {
-        val totalKeyframePairCount = countNeighbouringKeyframePairs(keyframesInCaptureOrder.size)
-        var processedKeyframePairCount = 0
-        val verifiedKeyframePairs = ArrayList<VerifiedKeyframePair>()
-
-        for (indexOfKeyframeA in keyframesInCaptureOrder.indices) {
-            val indexOfLastNeighbour = minOf(
-                indexOfKeyframeA + parameters.laterKeyframesToMatchEachKeyframeWith,
-                keyframesInCaptureOrder.lastIndex,
+        val neighbouringKeyframeIndexPairs = listNeighbouringKeyframeIndexPairs(keyframesInCaptureOrder.size)
+        return neighbouringKeyframeIndexPairs.mapIndexed { pairPosition, (indexOfKeyframeA, indexOfKeyframeB) ->
+            val verifiedKeyframePair = keyframePairVerifier.matchAndVerifyOneKeyframePair(
+                keyframesInCaptureOrder[indexOfKeyframeA], detectedKeypointsPerKeyframe[indexOfKeyframeA],
+                keyframesInCaptureOrder[indexOfKeyframeB], detectedKeypointsPerKeyframe[indexOfKeyframeB],
             )
-            for (indexOfKeyframeB in indexOfKeyframeA + 1..indexOfLastNeighbour) {
-                val verifiedKeyframePair = keyframePairVerifier.matchAndVerifyOneKeyframePair(
-                    keyframesInCaptureOrder[indexOfKeyframeA], detectedKeypointsPerKeyframe[indexOfKeyframeA],
-                    keyframesInCaptureOrder[indexOfKeyframeB], detectedKeypointsPerKeyframe[indexOfKeyframeB],
+            reportProgressFraction((pairPosition + 1).toFloat() / neighbouringKeyframeIndexPairs.size)
+            verifiedKeyframePair
+        }
+    }
+
+    private fun listNeighbouringKeyframeIndexPairs(keyframeCount: Int): List<Pair<Int, Int>> =
+        (0 until keyframeCount).flatMap { indexOfKeyframeA ->
+            val indexOfLastNeighbour =
+                minOf(indexOfKeyframeA + parameters.laterKeyframesToMatchEachKeyframeWith, keyframeCount - 1)
+            (indexOfKeyframeA + 1..indexOfLastNeighbour).map { indexOfKeyframeB -> indexOfKeyframeA to indexOfKeyframeB }
+        }
+
+    /** Runs after every pair is matched, because a late match can merge two earlier tracks. */
+    private fun assignTrackIdsToConsistentTracks(
+        verifiedKeyframePairs: List<VerifiedKeyframePair>,
+    ): Map<KeypointObservation, Int> {
+        val trackBuilder = KeypointTrackBuilder()
+        for (verifiedKeyframePair in verifiedKeyframePairs) {
+            for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
+                trackBuilder.recordVerifiedMatch(
+                    verifiedKeyframePair.observationInImageA(match),
+                    verifiedKeyframePair.observationInImageB(match),
                 )
-                recordMatchesInTrackBuilder(verifiedKeyframePair, trackBuilder)
-                verifiedKeyframePairs += verifiedKeyframePair
-                processedKeyframePairCount++
-                reportProgressFraction(processedKeyframePairCount.toFloat() / maxOf(totalKeyframePairCount, 1))
             }
         }
-        return verifiedKeyframePairs
-    }
-
-    private class KeyframePairVerifier(
-        private val descriptorMatcher: RatioTestDescriptorMatcher,
-        private val essentialMatrixVerifier: EssentialMatrixVerifier,
-    ) {
-        fun matchAndVerifyOneKeyframePair(
-            keyframeA: Keyframe,
-            keypointsInImageA: DetectedKeypoints,
-            keyframeB: Keyframe,
-            keypointsInImageB: DetectedKeypoints,
-        ): VerifiedKeyframePair {
-            val matchesPassingRatioTest =
-                descriptorMatcher.findOneToOneRatioTestMatches(keypointsInImageA, keypointsInImageB)
-            val matchesConsistentWithCameraMotion = essentialMatrixVerifier.keepMatchesConsistentWithOneCameraMotion(
-                matchesPassingRatioTest,
-                keypointsInImageA, keyframeA.intrinsics,
-                keypointsInImageB, keyframeB.intrinsics,
-            )
-            return VerifiedKeyframePair(
-                keypointsInImageA,
-                keypointsInImageB,
-                matchesConsistentWithCameraMotion,
-                matchesPassingRatioTest.size,
-            )
-        }
-    }
-
-    private fun recordMatchesInTrackBuilder(
-        verifiedKeyframePair: VerifiedKeyframePair, trackBuilder: KeypointTrackBuilder
-    ) {
-        for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
-            trackBuilder.recordVerifiedMatch(
-                KeypointObservation(verifiedKeyframePair.keypointsInImageA.keyframeId, match.keypointIndexInImageA),
-                KeypointObservation(verifiedKeyframePair.keypointsInImageB.keyframeId, match.keypointIndexInImageB),
-            )
-        }
+        return trackBuilder.assignTrackIdsToConsistentTracks()
     }
 
     private fun buildResultKeepingOnlyMatchesInConsistentTracks(
@@ -133,7 +96,7 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
             val pairAccepted = pairKeptInConsistentTracks.trackIds.size >= parameters.minimumVerifiedMatchesToAcceptPair
             if (pairAccepted) verifiedPairsForBackEnd += pairKeptInConsistentTracks
             statisticsPerKeyframePair += collectPairStatistics(
-                verifiedKeyframePair, pairKeptInConsistentTracks, pairAccepted
+                verifiedKeyframePair, pairKeptInConsistentTracks, pairAccepted,
             )
         }
         val consistentTrackCount = trackIdByObservation.values.toSet().size
@@ -144,28 +107,25 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         verifiedKeyframePair: VerifiedKeyframePair,
         trackIdByObservation: Map<KeypointObservation, Int>,
     ): VerifiedPair {
-        val keypointsInImageA = verifiedKeyframePair.keypointsInImageA
-        val keypointsInImageB = verifiedKeyframePair.keypointsInImageB
-        val matchedPixelCoordinatesInA = ArrayList<Float>()
-        val matchedPixelCoordinatesInB = ArrayList<Float>()
+        val matchesInConsistentTracks = ArrayList<KeypointMatch>()
         val trackIdPerMatch = ArrayList<Int>()
-
         for (match in verifiedKeyframePair.matchesConsistentWithCameraMotion) {
             // Both ends of a match always share a track, so looking up image A's end is enough.
-            val trackId = trackIdByObservation[
-                KeypointObservation(keypointsInImageA.keyframeId, match.keypointIndexInImageA),
-            ] ?: continue
-            matchedPixelCoordinatesInA += keypointsInImageA.pixelColumnOfKeypoint(match.keypointIndexInImageA)
-            matchedPixelCoordinatesInA += keypointsInImageA.pixelRowOfKeypoint(match.keypointIndexInImageA)
-            matchedPixelCoordinatesInB += keypointsInImageB.pixelColumnOfKeypoint(match.keypointIndexInImageB)
-            matchedPixelCoordinatesInB += keypointsInImageB.pixelRowOfKeypoint(match.keypointIndexInImageB)
+            val trackId = trackIdByObservation[verifiedKeyframePair.observationInImageA(match)] ?: continue
+            matchesInConsistentTracks += match
             trackIdPerMatch += trackId
         }
+        val keypointsInImageA = verifiedKeyframePair.keypointsInImageA
+        val keypointsInImageB = verifiedKeyframePair.keypointsInImageB
         return VerifiedPair(
             keyframeA = keypointsInImageA.keyframeId,
             keyframeB = keypointsInImageB.keyframeId,
-            pixelsA = matchedPixelCoordinatesInA.toFloatArray(),
-            pixelsB = matchedPixelCoordinatesInB.toFloatArray(),
+            pixelsA = keypointsInImageA.collectPixelCoordinatesOfKeypoints(
+                matchesInConsistentTracks.map(KeypointMatch::keypointIndexInImageA),
+            ),
+            pixelsB = keypointsInImageB.collectPixelCoordinatesOfKeypoints(
+                matchesInConsistentTracks.map(KeypointMatch::keypointIndexInImageB),
+            ),
             trackIds = trackIdPerMatch.toIntArray(),
         )
     }
@@ -184,14 +144,4 @@ class OpenCvFrontEnd(private val parameters: FrontEndParameters = FrontEndParame
         matchesInConsistentTracks = pairKeptInConsistentTracks.trackIds.size,
         pairAccepted = pairAccepted,
     )
-
-    private fun countNeighbouringKeyframePairs(keyframeCount: Int): Int {
-        var neighbouringKeyframePairCount = 0
-        for (indexOfKeyframeA in 0 until keyframeCount) {
-            neighbouringKeyframePairCount += minOf(
-                parameters.laterKeyframesToMatchEachKeyframeWith, keyframeCount - 1 - indexOfKeyframeA
-            )
-        }
-        return neighbouringKeyframePairCount
-    }
 }

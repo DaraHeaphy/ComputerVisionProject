@@ -1,10 +1,7 @@
 package com.scantoar.render
 
 import android.opengl.GLES20 as Gl
-import android.opengl.Matrix
 import com.scantoar.shared.ScannedModel
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
@@ -43,8 +40,7 @@ class ScannedModelRenderer {
         pointSizeUniform = Gl.glGetUniformLocation(shaderProgram, "pointSizePixels")
         drawRoundPointsUniform = Gl.glGetUniformLocation(shaderProgram, "drawRoundPoints")
 
-        val bufferIds = IntArray(2)
-        Gl.glGenBuffers(2, bufferIds, 0)
+        val bufferIds = generateGlBufferIds(2)
         vertexPositionBufferId = bufferIds[0]
         vertexColourBufferId = bufferIds[1]
         modelCurrentlyOnGpu = null
@@ -65,7 +61,7 @@ class ScannedModelRenderer {
         require(model.colors.size == model.vertices.size) { "Colours must have one rgb triple per vertex" }
         uploadVertexAttribute(vertexPositionBufferId, model.vertices, triangleIndices)
         uploadVertexAttribute(vertexColourBufferId, model.colors, triangleIndices)
-        vertexCountOnGpu = triangleIndices?.size ?: model.vertices.size / 3
+        vertexCountOnGpu = triangleIndices?.size ?: (model.vertices.size / 3)
     }
 
     /** All matrices are 4x4 column-major. worldFromModelMatrix = anchor pose x the gesture transform. */
@@ -74,23 +70,21 @@ class ScannedModelRenderer {
         pointLimit: Int? = null,
     ) {
         if (vertexCountOnGpu == 0) return
-        Matrix.multiplyMM(viewFromModelMatrix, 0, viewMatrix, 0, worldFromModelMatrix, 0)
-        Matrix.multiplyMM(modelViewProjectionMatrix, 0, projectionMatrix, 0, viewFromModelMatrix, 0)
+        writeModelViewProjectionMatrix(
+            modelViewProjectionMatrix, projectionMatrix, viewMatrix, worldFromModelMatrix, viewFromModelMatrix,
+        )
 
         Gl.glUseProgram(shaderProgram)
         Gl.glUniformMatrix4fv(modelViewProjectionUniform, 1, false, modelViewProjectionMatrix, 0)
         Gl.glUniform1f(pointSizeUniform, pointSizePixels)
         Gl.glUniform1i(drawRoundPointsUniform, if (drawingSurfaceMesh) 0 else 1)
-        bindFloatBufferToAttribute(vertexPositionBufferId, vertexPositionAttribute, floatsPerVertex = 3)
-        bindFloatBufferToAttribute(vertexColourBufferId, vertexColourAttribute, floatsPerVertex = 3)
+        bindGlArrayBufferToVertexAttribute(vertexPositionBufferId, vertexPositionAttribute, floatsPerVertex = 3)
+        bindGlArrayBufferToVertexAttribute(vertexColourBufferId, vertexColourAttribute, floatsPerVertex = 3)
 
+        val primitive = if (drawingSurfaceMesh) Gl.GL_TRIANGLES else Gl.GL_POINTS
+        val drawCount = if (drawingSurfaceMesh || pointLimit == null) vertexCountOnGpu
+        else pointLimit.coerceIn(0, vertexCountOnGpu)
         drawWithDepthTestThenRestorePreviousDepthState(writeDepth = true) {
-            val primitive = if (drawingSurfaceMesh) Gl.GL_TRIANGLES else Gl.GL_POINTS
-            val drawCount = if (!drawingSurfaceMesh && pointLimit != null) {
-                pointLimit.coerceIn(0, vertexCountOnGpu)
-            } else {
-                vertexCountOnGpu
-            }
             Gl.glDrawArrays(primitive, 0, drawCount)
         }
 
@@ -105,31 +99,17 @@ class ScannedModelRenderer {
         } else {
             expandTriangleAttribute(components, triangleIndices)
         }
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, bufferId)
-        Gl.glBufferData(
-            Gl.GL_ARRAY_BUFFER,
-            attributeBuffer.remaining() * Float.SIZE_BYTES,
-            attributeBuffer,
-            Gl.GL_STATIC_DRAW,
-        )
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, 0)
+        uploadFloatsToGlArrayBuffer(bufferId, attributeBuffer)
     }
 
+    // Expanding on upload keeps the renderer compatible with GLES 2 devices without 32-bit index support.
     private fun expandTriangleAttribute(components: FloatArray, triangleIndices: IntArray): FloatBuffer {
-        // Expanding on upload keeps the renderer compatible with GLES 2 devices without 32-bit index support.
-        val expanded = ByteBuffer.allocateDirect(triangleIndices.size * 3 * Float.SIZE_BYTES)
-            .order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val expanded = allocateNativeOrderFloatBuffer(triangleIndices.size * 3)
         for (vertexIndex in triangleIndices) {
             expanded.put(components, vertexIndex * 3, 3)
         }
         expanded.flip()
         return expanded
-    }
-
-    private fun bindFloatBufferToAttribute(bufferId: Int, attributeLocation: Int, floatsPerVertex: Int) {
-        Gl.glBindBuffer(Gl.GL_ARRAY_BUFFER, bufferId)
-        Gl.glVertexAttribPointer(attributeLocation, floatsPerVertex, Gl.GL_FLOAT, false, 0, 0)
-        Gl.glEnableVertexAttribArray(attributeLocation)
     }
 
     companion object {

@@ -19,12 +19,12 @@ internal class RatioTestDescriptorMatcher(private val parameters: FrontEndParame
         keypointsInImageA: DetectedKeypoints,
         keypointsInImageB: DetectedKeypoints,
     ): List<KeypointMatch> {
-        val bothImagesHaveEnoughKeypointsForRatioTest =
-            keypointsInImageA.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT && keypointsInImageB.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT
+        val bothImagesHaveEnoughKeypointsForRatioTest = listOf(keypointsInImageA, keypointsInImageB)
+            .all { detectedKeypoints -> detectedKeypoints.keypointCount >= NEAREST_CANDIDATES_PER_KEYPOINT }
         if (!bothImagesHaveEnoughKeypointsForRatioTest) return emptyList()
-        require(
-            keypointsInImageA.detectorType == parameters.featureDetector && keypointsInImageB.detectorType == parameters.featureDetector,
-        ) { "Both images must use the ${parameters.featureDetector} detector this matcher was configured for" }
+        require(listOf(keypointsInImageA, keypointsInImageB).all { it.detectorType == parameters.featureDetector }) {
+            "Both images must use the ${parameters.featureDetector} detector this matcher was configured for"
+        }
         val matchesPassingRatioTest = keepMatchesPassingLoweRatioTest(keypointsInImageA, keypointsInImageB)
         return keepOnlyClosestMatchPerKeypointInImageB(matchesPassingRatioTest)
     }
